@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""ember-tile — раскладка окон как в тайловом WM.
+
+Master + stack: первое окно слева на всю высоту, остальные — колонкой справа.
+Работает по каждому монитору отдельно, учитывает панель и рамки окон.
+
+    ember-tile               разложить все окна текущего стола
+    ember-tile --terminals   только терминалы
+    ember-tile --auto        при открытии терминала: молчит, если открыт
+                             fullscreen или окно всего одно
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+
+GAP = int(os.environ.get("EMBER_GAP", "6"))
+TERMINALS = {
+    "kitty", "alacritty", "xterm", "urxvt", "st", "foot",
+    "wezterm", "konsole", "gnome-terminal", "xfce4-terminal",
+    "terminator", "tilix", "lxterminal",
+}
+SKIP_TYPES = {
+    "_NET_WM_WINDOW_TYPE_DOCK",
+    "_NET_WM_WINDOW_TYPE_DESKTOP",
+    "_NET_WM_WINDOW_TYPE_NOTIFICATION",
+    "_NET_WM_WINDOW_TYPE_TOOLBAR",
+    "_NET_WM_WINDOW_TYPE_MENU",
+    "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU",
+    "_NET_WM_WINDOW_TYPE_POPUP_MENU",
+    "_NET_WM_WINDOW_TYPE_TOOLTIP",
+    "_NET_WM_WINDOW_TYPE_SPLASH",
+}
+
+
+def sh(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+        return ""
+
+
+def have(cmd):
+    return sh(["sh", "-c", f"command -v {cmd}"]).strip() != ""
+
+
+def monitors():
+    out = sh(["xrandr", "--listactivemonitors"])
+    rx = re.compile(r"^\s*\d+:\s+([+*]*)(\S+)\s+(\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)")
+    mons = []
+    for line in out.splitlines():
+        m = rx.match(line)
+        if not m:
+            continue
+        flags, name, w, h, x, y = m.groups()
+        mons.append(dict(name=name, x=int(x), y=int(y), w=int(w), h=int(h),
+                         primary="*" in flags))
+    if mons:
+        return mons
+    rx = re.compile(r"^(\S+) connected(?: primary)? (\d+)x(\d+)\+(\d+)\+(\d+)")
+    for line in sh(["xrandr", "--query"]).splitlines():
+        m = rx.search(line)
+        if m:
+            name, w, h, x, y = m.groups()
+            mons.append(dict(name=name, x=int(x), y=int(y), w=int(w), h=int(h),
+                             primary="primary" in line))
+    return mons
+
+
+def current_desktop():
+    for line in sh(["wmctrl", "-d"]).splitlines():
+        parts = line.split()
+        if len(parts) > 1 and "*" in parts[1]:
+            try:
+                return int(parts[0])
+            except ValueError:
+                return 0
+    return 0
+
+
+def workarea():
+    out = sh(["xprop", "-root", "_NET_WORKAREA"])
+    m = re.search(r"=\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)", out)
+    return tuple(map(int, m.groups())) if m else None
+
+
+def window_props(wid):
+    return sh(["xprop", "-id", wid, "_NET_WM_WINDOW_TYPE", "_NET_WM_STATE",
+               "_NET_FRAME_EXTENTS", "WM_CLASS"])
+
+
+def frame_extents(wid):
+    out = sh(["xprop", "-id", wid, "_NET_FRAME_EXTENTS"])
+    m = re.search(r"=\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)", out)
+    return tuple(map(int, m.groups())) if m else (0, 0, 0, 0)
+
+
+def client_geom(wid):
+    """Клиентская геометрия через xwininfo (wmctrl врёт про рамки)."""
+    out = sh(["xwininfo", "-id", wid])
+    vals = {}
+    for key, pat in (("x", r"Absolute upper-left X:\s+(-?\d+)"),
+                     ("y", r"Absolute upper-left Y:\s+(-?\d+)"),
+                     ("w", r"Width:\s+(\d+)"),
+                     ("h", r"Height:\s+(\d+)")):
+        m = re.search(pat, out)
+        if not m:
+            return None
+        vals[key] = int(m.group(1))
+    return vals
+
+
+def outer_rect(w):
+    l, r, t, b = w["ext"]
+    g = w["geom"]
+    return (g["x"] - l, g["y"] - t, g["w"] + l + r, g["h"] + t + b)
+
+
+def parse_windows(desk):
+    out = sh(["wmctrl", "-lG"])
+    rx = re.compile(r"^(0x[0-9a-f]+)\s+(-?\d+)\s+-?\d+\s+-?\d+\s+\d+\s+\d+\s+\S+\s*(.*)$")
+    wins = []
+    for line in out.splitlines():
+        m = rx.match(line)
+        if not m:
+            continue
+        wid, d, title = m.groups()
+        if int(d) not in (desk, -1):
+            continue
+        props = window_props(wid)
+        mt = re.search(r"_NET_WM_WINDOW_TYPE[^=]*=\s*(.+)", props)
+        wtype = mt.group(1) if mt else ""
+        if any(t in wtype for t in SKIP_TYPES):
+            continue
+        if "_NET_WM_STATE_SKIP_TASKBAR" in props or "_NET_WM_STATE_SKIP_PAGER" in props:
+            continue
+        if "_NET_WM_STATE_HIDDEN" in props:
+            continue
+        geom = client_geom(wid)
+        if not geom or geom["w"] < 50 or geom["h"] < 40:
+            continue
+        mc = re.search(r'WM_CLASS[^=]*=\s*"([^"]*)"', props)
+        wins.append(dict(
+            id=wid, title=title, geom=geom, ext=frame_extents(wid),
+            fullscreen="_NET_WM_STATE_FULLSCREEN" in props,
+            cls=(mc.group(1) if mc else "").lower()))
+    return wins
+
+
+def wm_move(wid, X, Y, W, H):
+    sh(["wmctrl", "-i", "-r", wid, "-e", f"0,{X},{Y},{max(120, W)},{max(80, H)}"])
+
+
+def stable_geom(wid):
+    """Читаем геометрию, пока она не перестанет меняться (WM анимирует)."""
+    last = None
+    for _ in range(6):
+        g = client_geom(wid)
+        if g and g == last:
+            return g
+        last = g
+        time.sleep(0.04)
+    return last
+
+
+def place(win, TX, TY, TW, TH):
+    """Ставим рамку окна в (TX,TY,TW,TH).
+
+    WM может трактовать координаты wmctrl иначе для разных приложений
+    (kitty — клиентские, xterm — рамка), а терминалы округляют размер по
+    клеткам. Поэтому после каждого шага измеряем реальную рамку и правим
+    запрос, пока не попадём в цель.
+    """
+    wid = win["id"]
+    sh(["wmctrl", "-i", "-r", wid, "-b", "remove,maximized_vert,maximized_horz"])
+    if not have("xwininfo"):
+        wm_move(wid, TX, TY, TW, TH)
+        return
+    qx, qy, rw, rh = TX, TY, TW, TH
+    best = None
+    best_area = -1
+    for _ in range(6):
+        wm_move(wid, qx, qy, rw, rh)
+        g = stable_geom(wid)
+        if not g:
+            return
+        ext = frame_extents(wid)
+        fx = g["x"] - ext[0]
+        fy = g["y"] - ext[2]
+        fw = g["w"] + ext[0] + ext[1]
+        fh = g["h"] + ext[2] + ext[3]
+        if os.environ.get("EMBER_TILE_DEBUG"):
+            print(f"  {wid} req {qx},{qy} {rw}x{rh} -> frame {fx},{fy} {fw}x{fh}"
+                  f" (target {TX},{TY} {TW}x{TH})")
+        dx, dy = fx - TX, fy - TY
+        dw, dh = fw - TW, fh - TH
+        if abs(dx) <= 1 and abs(dy) <= 1 and dw <= 0 and dh <= 0:
+            area = fw * fh
+            if area > best_area:
+                best_area = area
+                best = (qx, qy, rw, rh)
+            if -dw <= 8 and -dh <= 8:
+                break
+            rw += max(1, (-dw) // 2)
+            rh += max(1, (-dh) // 2)
+        else:
+            if dw > 0:
+                rw -= dw
+            if dh > 0:
+                rh -= dh
+            if -dw > 8 and dw <= 0:
+                rw += max(1, (-dw) // 2)
+            if -dh > 8 and dh <= 0:
+                rh += max(1, (-dh) // 2)
+        qx -= dx
+        qy -= dy
+        rw = max(120, rw)
+        rh = max(80, rh)
+    if best and best != (qx, qy, rw, rh):
+        wm_move(wid, *best)
+
+
+def layout(group, area, gap):
+    n = len(group)
+    ax, ay, aw, ah = area
+    if n == 0:
+        return []
+    if n == 1:
+        return [(group[0], ax, ay, aw, ah)]
+    mw = (aw - gap) // 2
+    sx = ax + mw + gap
+    sw = aw - mw - gap
+    if n == 2:
+        return [(group[0], ax, ay, mw, ah), (group[1], sx, ay, sw, ah)]
+    stack = n - 1
+    each = (ah - gap * (stack - 1)) // stack
+    out = [(group[0], ax, ay, mw, ah)]
+    y = ay
+    for i in range(stack):
+        h = each if i < stack - 1 else (ay + ah - y)
+        out.append((group[1 + i], sx, y, sw, h))
+        y += h + gap
+    return out
+
+
+def main():
+    args = set(sys.argv[1:])
+    only_terminals = "--terminals" in args
+    auto = "--auto" in args
+    if not have("wmctrl"):
+        print("ember-tile: нужен wmctrl")
+        return 1
+
+    mons = monitors()
+    if not mons:
+        print("ember-tile: не удалось определить мониторы (xrandr)")
+        return 1
+    wa = workarea()
+    max_y = max(m["y"] + m["h"] for m in mons)
+    panel = max(0, max_y - wa[3]) if wa and wa[1] == 0 else 0
+
+    wins = parse_windows(current_desktop())
+    if only_terminals:
+        wins = [w for w in wins if any(t in w["cls"] for t in TERMINALS)]
+    if auto and (any(w["fullscreen"] for w in wins) or len(wins) < 2):
+        return 0
+    wins = [w for w in wins if not w["fullscreen"]]
+    if not wins:
+        return 0
+
+    groups = {i: [] for i in range(len(mons))}
+    for w in wins:
+        fx, fy, fw, fh = outer_rect(w)
+        cx, cy = fx + fw // 2, fy + fh // 2
+        idx = 0
+        for i, m in enumerate(mons):
+            if m["x"] <= cx < m["x"] + m["w"] and m["y"] <= cy < m["y"] + m["h"]:
+                idx = i
+                break
+        groups[idx].append(w)
+
+    total = 0
+    for i, m in enumerate(mons):
+        group = groups[i]
+        if not group:
+            continue
+        group.sort(key=lambda w: (outer_rect(w)[1], outer_rect(w)[0], w["id"]))
+        area = (m["x"] + GAP, m["y"] + GAP,
+                m["w"] - 2 * GAP,
+                m["h"] - 2 * GAP - (panel if m["primary"] else 0))
+        if area[2] < 100 or area[3] < 100:
+            continue
+        for win, X, Y, W, H in layout(group, area, GAP):
+            place(win, X, Y, W, H)
+            total += 1
+
+    print(f"ember-tile: разложено окон — {total}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

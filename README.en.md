@@ -25,6 +25,8 @@ zsh with autosuggestions, and a SoundCloud TUI player.
   plus insert/eject sounds. `Super+Shift+V`.
 - **zsh** — history autosuggestions, syntax highlighting, git-aware prompt,
   plus `eza`/`bat`/`zoxide`/`fzf` instead of bare `ls`/`cat`.
+- **Window tiling** — `ember-tile` lays windows out master + stack with gaps,
+  like a tiling WM. `Super+Return` opens a terminal directly in the layout.
 - **Power menu** — `Super+Esc`: lock, logout, reboot, shutdown.
 - **Lock screen** — `Super+L`, i3lock-color tinted to the current wallpaper palette.
 - **Screen recording** — `Super+Shift+R` (toggle), files in `~/Videos`.
@@ -138,15 +140,32 @@ head -c2 ~/.local/bin/ember-* | grep -q '#!'  # skip python/ELF
 command -v shellcheck && shellcheck ~/.local/bin/ember-panel
 ```
 
+## Window tiling
+
+`Super+Return` opens kitty and tiles immediately: the first window takes the
+full-height left column, the rest stack on the right with 6 px gaps. Like a
+tiling WM, windows never overlap.
+
+- `Super+T` — re-tile manually;
+- `Super+Shift+T` — tile terminals only;
+- fullscreen windows (video, games) are left alone;
+- opening a terminal does nothing until there are at least two windows;
+- gap size: `EMBER_GAP=10 ember-tile`.
+
+Panel, window frames and multiple monitors are taken into account (windows tile
+on their own monitor).
+
 ## Keybindings
 
 | Keys | Action |
 |---|---|
-| `Super+Return` | terminal |
+| `Super+Return` | terminal (tiled automatically) |
 | `Super+E` | rofi launcher |
 | `Super+W` | wallpaper gallery |
 | `Print` / `Super+Shift+S` | region screenshot |
 | `Super+Shift+W` | re-theme from current wallpaper |
+| `Super+T` | tile windows |
+| `Super+Shift+T` | tile terminals only |
 | `Super+Shift+V` | cassette effect on/off |
 | `Super+Shift+R` | screen recording on/off |
 | `Super+L` | lock screen |

@@ -1,0 +1,6 @@
+#!/bin/bash
+# ember-term — новый терминал, который сразу встаёт на своё место (тайлинг)
+export PATH=/usr/local/bin:/usr/bin:/bin
+setsid kitty "$@" >/dev/null 2>&1 &
+sleep 0.7
+exec "$HOME/.local/bin/ember-tile" --auto

@@ -3,7 +3,10 @@
 
 <menu id="root-menu" label="Меню">
   <item label="Терминал">
-    <action name="Execute"><command>kitty</command></action>
+    <action name="Execute"><command>@HOME@/.local/bin/ember-term</command></action>
+  </item>
+  <item label="Разложить окна">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-tile</command></action>
   </item>
   <item label="Файлы">
     <action name="Execute"><command>pcmanfm</command></action>

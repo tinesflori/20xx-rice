@@ -36,7 +36,7 @@ fi
 # ── нужные команды ──
 missing=""
 for c in polybar rofi picom kitty mpv cava dunst pcmanfm openbox python3 ffmpeg \
-         xrandr xprop xdpyinfo notify-send; do
+         xrandr xprop xdpyinfo xwininfo wmctrl notify-send; do
     command -v "$c" >/dev/null 2>&1 || missing="$missing $c"
 done
 if [ -z "$missing" ]; then

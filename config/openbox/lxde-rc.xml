@@ -307,7 +307,13 @@
 
   <!-- ===== Ember: горячие клавиши ===== -->
   <keybind key="W-Return">
-    <action name="Execute"><command>kitty</command></action>
+    <action name="Execute"><command>@HOME@/.local/bin/ember-term</command></action>
+  </keybind>
+  <keybind key="W-t">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-tile</command></action>
+  </keybind>
+  <keybind key="W-S-t">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-tile --terminals</command></action>
   </keybind>
   <keybind key="W-q">
     <action name="Close"/>
