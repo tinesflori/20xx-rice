@@ -11,7 +11,6 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
 BASE = os.path.expanduser("~/.local/share/ember/cassette")
 FRAMES = [os.path.join(BASE, f"frame{i}.png") for i in range(4)]
-W, H = 1366, 768
 FPS_MS = 140
 
 
@@ -30,9 +29,16 @@ class Overlay(Gtk.Window):
         vis = screen.get_rgba_visual()
         if vis:
             self.set_visual(vis)
-        self.set_default_size(W, H)
+        # подстраиваемся под текущий экран, а не под 1366x768
+        self.W = max(320, screen.get_width())
+        self.H = max(240, screen.get_height())
+        self.set_default_size(self.W, self.H)
         self.move(0, 0)
-        self.frames = [GdkPixbuf.Pixbuf.new_from_file(f) for f in FRAMES]
+        self.frames = [
+            GdkPixbuf.Pixbuf.new_from_file(f).scale_simple(
+                self.W, self.H, GdkPixbuf.InterpType.BILINEAR)
+            for f in FRAMES
+        ]
         self.i = 0
         self.connect("draw", self.on_draw)
         self.connect("realize", self.on_realize)

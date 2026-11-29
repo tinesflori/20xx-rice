@@ -2,9 +2,36 @@
 """Генератор кадров VHS-оверлея (сканлайны, зерно, бегущая полоса)."""
 import os
 import random
+import re
+import subprocess
+
 from PIL import Image, ImageDraw, ImageFilter
 
-W, H = 1366, 768
+
+def screen_size():
+    """Разрешение экрана: env для тестов, иначе X, иначе 1920x1080."""
+    m = re.match(r"(\d+)x(\d+)", os.environ.get("EMBER_SCREEN", ""))
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    for cmd in (["xdpyinfo"], ["xrandr", "--current"]):
+        try:
+            out = subprocess.check_output(cmd, text=True,
+                                          stderr=subprocess.DEVNULL, timeout=5)
+        except Exception:
+            continue
+        m = re.search(r"dimensions:\s+(\d+)x(\d+)", out)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        m = re.search(r" connected primary (\d+)x(\d+)", out)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        m = re.search(r" connected (\d+)x(\d+)", out)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    return 1920, 1080
+
+
+W, H = screen_size()
 OUT = os.path.expanduser("~/.local/share/ember/cassette")
 N = 4
 
