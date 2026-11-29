@@ -29,6 +29,20 @@ Both licenses allow free use, modification and redistribution.
 The installer only reads them from `/usr/share` and writes recolored copies
 into your home directory. Nothing GPL is copied into this repository.
 
+## Rust crates used by the player — MIT / Apache-2.0
+
+The player in `src/music/` links the following crates (not stored in the repo,
+fetched by `cargo`):
+
+| Crate | License |
+|---|---|
+| ratatui | MIT |
+| crossterm | MIT |
+| serde, serde_json | MIT / Apache-2.0 |
+| ureq | MIT / Apache-2.0 |
+| regex | MIT / Apache-2.0 |
+| libc | MIT / Apache-2.0 |
+
 ## Not included
 
 Artwork from *Milk inside a bag of milk inside a bag of milk* is copyrighted

@@ -29,7 +29,8 @@ zsh с автодополнением, TUI-плеер SoundCloud.
 - **Запись экрана** — `Super+Shift+R` (вкл/выкл), файлы в `~/Видео`.
 - **dunst** — уведомления в стиле темы.
 - **tmux** — статус-бар в палитре.
-- **MUSIC** — TUI-плеер SoundCloud (mpv + API), поиск на русском и английском.
+- **MUSIC** — TUI-плеер SoundCloud на Rust (ratatui + mpv), поиск на русском
+  и английском, очередь, плейлисты, лайки.
 
 ## Требования
 
@@ -38,6 +39,8 @@ zsh с автодополнением, TUI-плеер SoundCloud.
 - Для темы GTK нужен `Arc-Dark` (`arc-gtk-theme-eos` в EndeavourOS,
   `arc-gtk-theme` в AUR)
 - Для иконок — `Qogir-Dark` (`eos-qogir-icons` в EndeavourOS)
+- Для плеера — `rust` (`cargo`). Без него установщик поставит Python-версию
+  (`ember-music.py`), она работает так же, но медленнее.
 
 ## Шрифты
 
@@ -116,7 +119,8 @@ ember-music кино     # сразу поиск
 
 ```
 config/    готовые конфиги (подставляется @HOME@)
-scripts/   ember-theme, ember-music, ember-taskbar и остальное
+scripts/   ember-theme, ember-taskbar и остальные скрипты
+src/music/ плеер MUSIC на Rust (cargo build --release)
 assets/    генератор обоев, иконка плеера, xbm для Openbox
 systemd/   пользовательские службы
 ```

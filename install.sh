@@ -99,7 +99,7 @@ ok "конфиги установлены"
 # ───────── скрипты ─────────
 say "Скрипты"
 mkdir -p "$H/.local/bin" "$H/.local/share/ember"
-for s in ember-theme ember-watch ember-music ember-taskbar ember-wallpaper \
+for s in ember-theme ember-watch ember-taskbar ember-wallpaper \
          ember-shot ember-panel ember-brightness ember-http-bridge \
          ember-cassette ember-cassette.py ember-cava \
          ember-power ember-lock ember-record ember-updates ember-update-run; do
@@ -113,6 +113,22 @@ mkdir -p "$H/.local/share/ember/sounds"
 python3 "$REPO/assets/cassette/make_frames.py" >/dev/null 2>&1 || warn "кадры кассеты не сгенерировались"
 python3 "$REPO/assets/cassette/make-cassette-sounds.py" >/dev/null 2>&1 || warn "звуки кассеты не сгенерировались"
 ok "скрипты установлены"
+
+# ───────── плеер MUSIC (Rust, Python как запасной) ─────────
+say "Плеер MUSIC"
+install -Dm755 "$REPO/scripts/ember-music.py" "$H/.local/bin/ember-music.py"
+if command -v cargo >/dev/null 2>&1; then
+    if ( cd "$REPO/src/music" && cargo build --release ) >/dev/null 2>&1; then
+        install -Dm755 "$REPO/src/music/target/release/ember-music" "$H/.local/bin/ember-music"
+        ok "плеер собран из Rust"
+    else
+        warn "Rust-сборка не удалась — ставлю Python-версию"
+        install -Dm755 "$REPO/scripts/ember-music.py" "$H/.local/bin/ember-music"
+    fi
+else
+    warn "нет cargo — ставлю Python-версию (Rust-версия заметно быстрее)"
+    install -Dm755 "$REPO/scripts/ember-music.py" "$H/.local/bin/ember-music"
+fi
 
 # ───────── шрифты ─────────
 say "Шрифты"

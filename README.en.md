@@ -30,7 +30,8 @@ zsh with autosuggestions, and a SoundCloud TUI player.
 - **Screen recording** — `Super+Shift+R` (toggle), files in `~/Videos`.
 - **dunst** — themed notifications.
 - **tmux** — themed status bar.
-- **MUSIC** — a terminal SoundCloud player (mpv + API), Russian and English search.
+- **MUSIC** — a terminal SoundCloud player written in Rust (ratatui + mpv):
+  Russian and English search, queue, playlists, likes.
 
 ## Requirements
 

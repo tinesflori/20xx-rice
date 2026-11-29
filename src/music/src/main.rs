@@ -1,0 +1,1356 @@
+// ember-music — TUI-плеер SoundCloud в стиле 20XX rice.
+// Rust: ratatui + mpv IPC. Поиск, очередь, плейлисты, лайки, перемотка.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::io::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use crossterm::execute;
+use crossterm::terminal::{
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+};
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use ratatui::{Frame, Terminal};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+const API: &str = "https://api-v2.soundcloud.com";
+const DEFAULT_CID: &str = "zQBXL76oebJv6L1OhUMMtNEmdG6Th0wF";
+const ACCENT: Color = Color::Indexed(167);
+const ACCENT2: Color = Color::Indexed(174);
+const DIM: Color = Color::Indexed(244);
+
+// ─────────────────────── модель ───────────────────────
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Track {
+    #[serde(default)]
+    id: i64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    ms: i64,
+    #[serde(skip)]
+    raw: Option<Value>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum View {
+    Results,
+    Queue,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Prompt {
+    Search,
+    Likes,
+    Save,
+    Load,
+}
+
+struct State {
+    results: Vec<Track>,
+    queue: Vec<Track>,
+    playlists: BTreeMap<String, Vec<Track>>,
+    view: View,
+    sel: [usize; 2],
+    off: [usize; 2],
+    query: String,
+    prompt: Option<Prompt>,
+    buf: String,
+    status: String,
+    now: String,
+    playing: Option<Track>,
+    playing_ctx: Vec<Track>,
+    playing_idx: i64,
+    anchor_pos: f64,
+    anchor_time: f64,
+    reloading: bool,
+    reload_started: f64,
+    blocked: bool,
+    has_playing: bool,
+}
+
+struct App {
+    st: Mutex<State>,
+    mpv: Mutex<Mpv>,
+    proxy: Option<String>,
+}
+
+impl App {
+    fn status(&self, s: impl Into<String>) {
+        self.st.lock().unwrap().status = s.into();
+    }
+}
+
+// ─────────────────────── пути и json ───────────────────────
+
+fn home() -> PathBuf {
+    PathBuf::from(env::var("HOME").unwrap_or_else(|_| ".".into()))
+}
+
+fn cfg(name: &str) -> PathBuf {
+    home().join(".config/ember").join(name)
+}
+
+fn now_secs() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+fn load_json<T: for<'de> Deserialize<'de>>(path: &Path, default: T) -> T {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(default)
+}
+
+fn save_json<T: Serialize>(path: &Path, value: &T) {
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(value) {
+        let tmp = path.with_extension("tmp");
+        if fs::write(&tmp, s).is_ok() {
+            let _ = fs::rename(&tmp, path);
+        }
+    }
+}
+
+fn brief(t: &Track) -> Track {
+    Track {
+        id: t.id,
+        title: t.title.clone(),
+        user: t.user.clone(),
+        ms: t.ms,
+        raw: None,
+    }
+}
+
+fn save_queue(st: &State) {
+    save_json(&cfg("queue.json"), &st.queue);
+}
+
+fn save_playlists(st: &State) {
+    save_json(&cfg("playlists.json"), &st.playlists);
+}
+
+// ─────────────────────── HTTP ───────────────────────
+
+struct ApiErr {
+    code: u16,
+    msg: String,
+}
+
+impl ApiErr {
+    fn other(msg: impl Into<String>) -> ApiErr {
+        ApiErr {
+            code: 0,
+            msg: msg.into(),
+        }
+    }
+}
+
+fn enc(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn http_get(
+    proxy: Option<&str>,
+    url: &str,
+    timeout: u64,
+    headers: &[(&str, &str)],
+) -> Result<(u16, String), String> {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(timeout))
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36");
+    if let Some(p) = proxy {
+        if let Ok(pr) = ureq::Proxy::new(p) {
+            builder = builder.proxy(pr);
+        }
+    }
+    let agent = builder.build();
+    let mut req = agent.get(url);
+    for (k, v) in headers {
+        req = req.set(k, v);
+    }
+    match req.call() {
+        Ok(resp) => {
+            let code = resp.status();
+            let body = resp.into_string().map_err(|e| e.to_string())?;
+            Ok((code, body))
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
+            Ok((code, body))
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn cid_cell() -> &'static Mutex<String> {
+    static CELL: OnceLock<Mutex<String>> = OnceLock::new();
+    CELL.get_or_init(|| {
+        let cid = fs::read_to_string(cfg("soundcloud.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v.get("client_id")?.as_str().map(str::to_string))
+            .unwrap_or_else(|| DEFAULT_CID.to_string());
+        Mutex::new(cid)
+    })
+}
+
+fn cid() -> String {
+    cid_cell().lock().unwrap().clone()
+}
+
+fn set_cid(c: &str) {
+    *cid_cell().lock().unwrap() = c.to_string();
+    save_json(
+        &cfg("soundcloud.json"),
+        &json!({"client_id": c, "ts": now_secs() as i64}),
+    );
+}
+
+fn refresh_cid(proxy: Option<&str>) -> Option<String> {
+    let (code, html) = http_get(
+        proxy,
+        "https://r.jina.ai/https://soundcloud.com/",
+        40,
+        &[("X-Return-Format", "html")],
+    )
+    .ok()?;
+    if code != 200 {
+        return None;
+    }
+    let assets = regex::Regex::new(r#"https://a-v2\.sndcdn\.com/assets/[^"' ]+\.js"#).ok()?;
+    let cidre = regex::Regex::new(r#"client_id\s*:\s*"([0-9a-zA-Z]{32})"#).ok()?;
+    for m in assets.find_iter(&html).take(10) {
+        if let Ok((200, js)) = http_get(proxy, m.as_str(), 20, &[]) {
+            if let Some(cap) = cidre.captures(&js) {
+                let c = cap[1].to_string();
+                set_cid(&c);
+                return Some(c);
+            }
+        }
+    }
+    None
+}
+
+fn api(
+    proxy: Option<&str>,
+    path: &str,
+    params: &[(&str, &str)],
+) -> Result<Value, ApiErr> {
+    let mut qs = String::new();
+    for (k, v) in params {
+        if !qs.is_empty() {
+            qs.push('&');
+        }
+        qs.push_str(&format!("{}={}", enc(k), enc(v)));
+    }
+    if !qs.is_empty() {
+        qs.push('&');
+    }
+    qs.push_str(&format!("client_id={}", enc(&cid())));
+    let url = format!("{}{}?{}", API, path, qs);
+    let (code, body) = http_get(proxy, &url, 25, &[("Accept", "application/json")])
+        .map_err(ApiErr::other)?;
+    if code == 401 && refresh_cid(proxy).is_some() {
+        return api(proxy, path, params);
+    }
+    if !(200..300).contains(&code) {
+        return Err(ApiErr {
+            code,
+            msg: format!("HTTP {}", code),
+        });
+    }
+    serde_json::from_str(&body).map_err(|e| ApiErr::other(e.to_string()))
+}
+
+fn api_url(proxy: Option<&str>, url: &str) -> Result<Value, ApiErr> {
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let full = format!("{}{}client_id={}", url, sep, enc(&cid()));
+    let (code, body) = http_get(proxy, &full, 25, &[("Accept", "application/json")])
+        .map_err(ApiErr::other)?;
+    if code == 401 && refresh_cid(proxy).is_some() {
+        return api_url(proxy, url);
+    }
+    if !(200..300).contains(&code) {
+        return Err(ApiErr {
+            code,
+            msg: format!("HTTP {}", code),
+        });
+    }
+    serde_json::from_str(&body).map_err(|e| ApiErr::other(e.to_string()))
+}
+
+// ─────────────────────── SoundCloud ───────────────────────
+
+enum StreamErr {
+    Blocked,
+    Other(String),
+}
+
+fn track_from_json(t: &Value) -> Track {
+    Track {
+        id: t.get("id").and_then(Value::as_i64).unwrap_or(0),
+        title: t
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("?")
+            .to_string(),
+        user: t
+            .get("user")
+            .and_then(|u| u.get("username"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        ms: t.get("duration").and_then(Value::as_i64).unwrap_or(0),
+        raw: Some(t.clone()),
+    }
+}
+
+fn search_tracks(proxy: Option<&str>, q: &str) -> Result<Vec<Track>, String> {
+    let d = api(
+        proxy,
+        "/search/tracks",
+        &[("q", q), ("limit", "20"), ("linked_partitioning", "1")],
+    )
+    .map_err(|e| e.msg)?;
+    let mut out = Vec::new();
+    if let Some(items) = d.get("collection").and_then(Value::as_array) {
+        for t in items {
+            out.push(track_from_json(t));
+        }
+    }
+    Ok(out)
+}
+
+fn fetch_likes(proxy: Option<&str>, name: &str) -> Result<(String, Vec<Track>), String> {
+    let d = api(proxy, "/search/users", &[("q", name), ("limit", "5")]).map_err(|e| e.msg)?;
+    let users = d
+        .get("collection")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let u = users.first().ok_or("пользователь не найден")?;
+    let uname = u
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or(name)
+        .to_string();
+    let uid = u.get("id").and_then(Value::as_i64).unwrap_or(0);
+    let likes = api(
+        proxy,
+        &format!("/users/{}/likes", uid),
+        &[("limit", "50")],
+    )
+    .map_err(|e| e.msg)?;
+    let mut out = Vec::new();
+    if let Some(items) = likes.get("collection").and_then(Value::as_array) {
+        for item in items {
+            if let Some(t) = item.get("track").filter(|t| t.get("id").is_some()) {
+                out.push(track_from_json(t));
+            }
+        }
+    }
+    Ok((uname, out))
+}
+
+fn stream_url(proxy: Option<&str>, t: &Track) -> Result<String, StreamErr> {
+    let raw = match &t.raw {
+        Some(r) => r.clone(),
+        None => api(proxy, &format!("/tracks/{}", t.id), &[])
+            .map_err(|e| StreamErr::Other(e.msg))?,
+    };
+    let mut trs: Vec<Value> = raw
+        .get("media")
+        .and_then(|m| m.get("transcodings"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    trs.sort_by_key(|tr| {
+        let p = tr
+            .get("format")
+            .and_then(|f| f.get("protocol"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if p == "progressive" {
+            0
+        } else {
+            1
+        }
+    });
+    let mut blocked = false;
+    for tr in &trs {
+        let Some(url) = tr.get("url").and_then(Value::as_str) else {
+            continue;
+        };
+        match api_url(proxy, url) {
+            Ok(d) => {
+                if let Some(u) = d.get("url").and_then(Value::as_str) {
+                    return Ok(u.to_string());
+                }
+            }
+            Err(e) => {
+                if e.code == 403 || e.code == 404 {
+                    blocked = true;
+                }
+            }
+        }
+    }
+    if blocked {
+        Err(StreamErr::Blocked)
+    } else {
+        Err(StreamErr::Other("поток не найден".into()))
+    }
+}
+
+// ─────────────────────── mpv ───────────────────────
+
+fn mpv_sock() -> PathBuf {
+    let uid = unsafe { libc::getuid() };
+    PathBuf::from(format!("/tmp/ember-mpv-{}-{}.sock", uid, std::process::id()))
+}
+
+struct Mpv {
+    sock: PathBuf,
+    child: Option<Child>,
+    stream: Option<UnixStream>,
+    buf: Vec<u8>,
+    rid: u64,
+}
+
+impl Mpv {
+    fn new(proxy: Option<&str>) -> Mpv {
+        let sock = mpv_sock();
+        let _ = fs::remove_file(&sock);
+        let mut cmd = Command::new("mpv");
+        cmd.arg("--no-video")
+            .arg("--idle=yes")
+            .arg("--really-quiet")
+            .arg("--no-terminal")
+            .arg(format!("--input-ipc-server={}", sock.display()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(p) = proxy {
+            cmd.arg(format!("--http-proxy={}", p));
+        }
+        let child = cmd.spawn().ok();
+        let mut m = Mpv {
+            sock,
+            child,
+            stream: None,
+            buf: Vec::new(),
+            rid: 0,
+        };
+        for _ in 0..50 {
+            if m.sock.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        m.stream = UnixStream::connect(&m.sock).ok();
+        m
+    }
+
+    fn connect(&mut self) -> io::Result<()> {
+        self.stream = Some(UnixStream::connect(&self.sock)?);
+        self.buf.clear();
+        Ok(())
+    }
+
+    fn take_line(&mut self) -> Option<String> {
+        let pos = self.buf.iter().position(|&b| b == b'\n')?;
+        let line: Vec<u8> = self.buf.drain(..=pos).collect();
+        Some(String::from_utf8_lossy(&line[..line.len().saturating_sub(1)]).into_owned())
+    }
+
+    fn cmd(&mut self, args: &[&str], timeout_ms: u64) -> Option<Value> {
+        'attempts: for attempt in 0..2 {
+            if self.stream.is_none() && self.connect().is_err() {
+                if attempt == 1 {
+                    return None;
+                }
+                continue;
+            }
+            self.rid += 1;
+            let rid = self.rid;
+            let msg = json!({"command": args, "request_id": rid}).to_string() + "\n";
+            {
+                let s = self.stream.as_mut()?;
+                if s.write_all(msg.as_bytes()).is_err() {
+                    self.stream = None;
+                    continue;
+                }
+            }
+            let start = Instant::now();
+            loop {
+                if let Some(line) = self.take_line() {
+                    if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                        if v.get("request_id").and_then(Value::as_u64) == Some(rid) {
+                            return Some(v);
+                        }
+                    }
+                    continue;
+                }
+                let elapsed = start.elapsed().as_millis() as u64;
+                if elapsed >= timeout_ms {
+                    self.stream = None;
+                    continue 'attempts;
+                }
+                let n = {
+                    let s = match self.stream.as_mut() {
+                        Some(s) => s,
+                        None => continue 'attempts,
+                    };
+                    let _ = s.set_read_timeout(Some(Duration::from_millis(
+                        (timeout_ms - elapsed).max(50),
+                    )));
+                    let mut tmp = [0u8; 8192];
+                    match s.read(&mut tmp) {
+                        Ok(0) => None,
+                        Ok(n) => Some(tmp[..n].to_vec()),
+                        Err(_) => None,
+                    }
+                };
+                match n {
+                    Some(chunk) => self.buf.extend_from_slice(&chunk),
+                    None => {
+                        self.stream = None;
+                        continue 'attempts;
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn prop(&mut self, name: &str) -> Option<Value> {
+        let v = self.cmd(&["get_property", name], 1000)?;
+        v.get("data").cloned()
+    }
+
+    fn play(&mut self, url: &str) {
+        self.cmd(&["loadfile", url, "replace"], 2000);
+    }
+
+    fn quit(&mut self) {
+        self.cmd(&["quit"], 300);
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        let _ = fs::remove_file(&self.sock);
+    }
+}
+
+impl Drop for Mpv {
+    fn drop(&mut self) {
+        self.quit();
+    }
+}
+
+// ─────────────────────── действия ───────────────────────
+
+fn do_search(app: &Arc<App>, q: String) {
+    app.status("поиск…");
+    let app = Arc::clone(app);
+    thread::spawn(move || match search_tracks(app.proxy.as_deref(), &q) {
+        Ok(v) => {
+            let mut s = app.st.lock().unwrap();
+            s.results = v;
+            s.sel[0] = 0;
+            s.off[0] = 0;
+            s.view = View::Results;
+            s.status = format!("найдено: {}", s.results.len());
+        }
+        Err(e) => app.status(format!("ошибка: {}", e)),
+    });
+}
+
+fn load_likes(app: &Arc<App>, name: String) {
+    app.status("загружаю лайки…");
+    let app = Arc::clone(app);
+    thread::spawn(move || match fetch_likes(app.proxy.as_deref(), &name) {
+        Ok((user, v)) => {
+            let mut s = app.st.lock().unwrap();
+            s.results = v;
+            s.sel[0] = 0;
+            s.off[0] = 0;
+            s.view = View::Results;
+            s.status = format!("лайки {}: {}", user, s.results.len());
+        }
+        Err(e) => app.status(format!("ошибка: {}", e)),
+    });
+}
+
+fn start_track(app: &Arc<App>, t: Track, ctx: &[Track], idx: i64) -> bool {
+    match stream_url(app.proxy.as_deref(), &t) {
+        Ok(url) if !url.is_empty() => {
+            app.mpv.lock().unwrap().play(&url);
+            let mut s = app.st.lock().unwrap();
+            s.blocked = false;
+            s.has_playing = true;
+            s.now = format!("{} — {}", t.title, t.user);
+            s.playing = Some(t);
+            s.playing_ctx = ctx.to_vec();
+            s.playing_idx = idx;
+            s.anchor_pos = 0.0;
+            s.anchor_time = now_secs();
+            s.reloading = false;
+            s.status = "играет".into();
+            true
+        }
+        Ok(_) => {
+            app.status("не удалось получить поток");
+            false
+        }
+        Err(StreamErr::Blocked) => {
+            let mut s = app.st.lock().unwrap();
+            s.blocked = true;
+            s.status = "SoundCloud отдаёт 403 — нужен VPN (r = повтор)".into();
+            false
+        }
+        Err(StreamErr::Other(e)) => {
+            app.status(format!("ошибка: {}", e));
+            false
+        }
+    }
+}
+
+fn play_from(app: &Arc<App>, ctx: Vec<Track>, idx: i64) {
+    if idx < 0 || idx as usize >= ctx.len() {
+        return;
+    }
+    let t = ctx[idx as usize].clone();
+    app.status("получаю поток…");
+    let app = Arc::clone(app);
+    thread::spawn(move || {
+        start_track(&app, t, &ctx, idx);
+    });
+}
+
+fn reload_stream(app: &Arc<App>, pos: f64) {
+    let t = match app.st.lock().unwrap().playing.clone() {
+        Some(t) => t,
+        None => return,
+    };
+    {
+        let mut s = app.st.lock().unwrap();
+        s.reloading = true;
+        s.reload_started = now_secs();
+    }
+    let app = Arc::clone(app);
+    thread::spawn(move || match stream_url(app.proxy.as_deref(), &t) {
+        Ok(u) if !u.is_empty() => {
+            app.mpv.lock().unwrap().play(&u);
+            thread::sleep(Duration::from_millis(600));
+            if pos > 1.0 {
+                app.mpv
+                    .lock()
+                    .unwrap()
+                    .cmd(&["seek", &format!("{}", pos), "absolute"], 1000);
+            }
+            let mut s = app.st.lock().unwrap();
+            s.anchor_pos = pos;
+            s.anchor_time = now_secs();
+            s.reloading = false;
+            s.status = "поток переподключён".into();
+        }
+        Ok(_) => {
+            let mut s = app.st.lock().unwrap();
+            s.reloading = false;
+            s.status = "поток не получен, повтор…".into();
+        }
+        Err(StreamErr::Blocked) => {
+            let mut s = app.st.lock().unwrap();
+            s.blocked = true;
+            s.reloading = false;
+            s.status = "SoundCloud отдаёт 403 — нужен VPN (r = повтор)".into();
+        }
+        Err(StreamErr::Other(e)) => {
+            let mut s = app.st.lock().unwrap();
+            s.reloading = false;
+            s.status = format!("ошибка: {}", e);
+        }
+    });
+}
+
+fn poll_mpv(app: &Arc<App>) -> Value {
+    let mut m = app.mpv.lock().unwrap();
+    let mut map = serde_json::Map::new();
+    for key in [
+        "time-pos",
+        "duration",
+        "pause",
+        "volume",
+        "idle-active",
+        "eof-reached",
+        "paused-for-cache",
+    ] {
+        map.insert(key.to_string(), m.prop(key).unwrap_or(Value::Null));
+    }
+    Value::Object(map)
+}
+
+fn watchdog(app: &Arc<App>, pr: &Value) {
+    let mut act_next: Option<(Vec<Track>, i64)> = None;
+    let mut act_reload: Option<f64> = None;
+    {
+        let mut s = app.st.lock().unwrap();
+        if !s.has_playing || s.blocked {
+            return;
+        }
+        if s.reloading {
+            if now_secs() - s.reload_started > 8.0 {
+                s.reloading = false;
+            }
+            return;
+        }
+        let idle = pr
+            .get("idle-active")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let eof = pr.get("eof-reached").and_then(Value::as_bool).unwrap_or(false);
+        if idle || eof {
+            s.has_playing = false;
+            let nxt = s.playing_idx + 1;
+            if nxt >= 0 && (nxt as usize) < s.playing_ctx.len() {
+                act_next = Some((s.playing_ctx.clone(), nxt));
+            } else {
+                s.now.clear();
+                s.status = "очередь закончилась".into();
+            }
+        } else if pr.get("pause").and_then(Value::as_bool).unwrap_or(false) {
+            if let Some(p) = pr.get("time-pos").and_then(Value::as_f64) {
+                s.anchor_pos = p;
+                s.anchor_time = now_secs();
+            }
+        } else if let Some(pos) = pr.get("time-pos").and_then(Value::as_f64) {
+            if s.anchor_pos.is_nan() || (pos - s.anchor_pos).abs() > 0.4 {
+                s.anchor_pos = pos;
+                s.anchor_time = now_secs();
+            } else if now_secs() - s.anchor_time > 10.0 {
+                act_reload = Some(pos);
+            }
+        } else if now_secs() - s.anchor_time > 12.0 {
+            act_reload = Some(s.anchor_pos.max(0.0));
+        }
+    }
+    if let Some((ctx, idx)) = act_next {
+        play_from(app, ctx, idx);
+    }
+    if let Some(pos) = act_reload {
+        reload_stream(app, pos);
+    }
+}
+
+// ─────────────────────── отрисовка ───────────────────────
+
+struct Snap {
+    results: Vec<Track>,
+    queue: Vec<Track>,
+    view: View,
+    sel: usize,
+    off: usize,
+    query: String,
+    prompt: Option<Prompt>,
+    buf: String,
+    status: String,
+    now: String,
+    playing_id: i64,
+}
+
+fn snapshot(app: &Arc<App>, rows: usize) -> Snap {
+    let mut s = app.st.lock().unwrap();
+    let vi = if s.view == View::Results { 0 } else { 1 };
+    let n = if vi == 0 {
+        s.results.len()
+    } else {
+        s.queue.len()
+    };
+    let rows = rows.max(1);
+    if s.sel[vi] >= n && n > 0 {
+        s.sel[vi] = n - 1;
+    }
+    if s.sel[vi] < s.off[vi] {
+        s.off[vi] = s.sel[vi];
+    }
+    if s.sel[vi] >= s.off[vi] + rows {
+        s.off[vi] = s.sel[vi] + 1 - rows;
+    }
+    Snap {
+        results: s.results.clone(),
+        queue: s.queue.clone(),
+        view: s.view,
+        sel: s.sel[vi],
+        off: s.off[vi],
+        query: s.query.clone(),
+        prompt: s.prompt,
+        buf: s.buf.clone(),
+        status: s.status.clone(),
+        now: s.now.clone(),
+        playing_id: s.playing.as_ref().map(|t| t.id).unwrap_or(0),
+    }
+}
+
+fn fmt_time(secs: f64) -> String {
+    let s = secs.max(0.0) as i64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+fn ui(f: &mut Frame, app: &Arc<App>, pr: &Value) {
+    let area = f.area();
+    let w = area.width;
+    let chunks = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .split(area);
+
+    let snap = snapshot(app, chunks[4].height as usize);
+    let buf = f.buffer_mut();
+
+    buf.set_stringn(0, 0, " MUSIC ", w as usize, Style::new().fg(ACCENT));
+    let label = match snap.view {
+        View::Results => "РЕЗУЛЬТАТЫ".to_string(),
+        View::Queue => format!("ОЧЕРЕДЬ {}", snap.queue.len()),
+    };
+    let label_len = label.chars().count() as u16;
+    let dashes = (w as i32 - 22 - label_len as i32).max(0) as usize;
+    let mid = format!(" · SOUNDCLOUD {}", "─".repeat(dashes));
+    buf.set_stringn(7, 0, &mid, w.saturating_sub(7) as usize, Style::new().fg(DIM));
+    if w > label_len + 1 {
+        buf.set_stringn(
+            w - label_len - 1,
+            0,
+            &label,
+            (label_len + 1) as usize,
+            Style::new().fg(DIM),
+        );
+    }
+
+    let search = if snap.prompt == Some(Prompt::Search) {
+        format!("поиск: {}_", snap.buf)
+    } else {
+        format!("поиск: {}", snap.query)
+    };
+    buf.set_stringn(1, 1, &search, w.saturating_sub(2) as usize, Style::new().fg(ACCENT2));
+
+    let (line2, style2) = match snap.prompt {
+        Some(Prompt::Likes) => (format!("ник SoundCloud: {}_", snap.buf), Style::new().fg(ACCENT)),
+        Some(Prompt::Save) | Some(Prompt::Load) => {
+            (format!("имя плейлиста: {}_", snap.buf), Style::new().fg(ACCENT))
+        }
+        _ => (snap.status.clone(), Style::new().fg(DIM)),
+    };
+    buf.set_stringn(1, 2, &line2, w.saturating_sub(2) as usize, style2);
+
+    let list = if snap.view == View::Results {
+        &snap.results
+    } else {
+        &snap.queue
+    };
+    let list_area = chunks[4];
+    for i in 0..list_area.height {
+        let idx = snap.off + i as usize;
+        if idx >= list.len() {
+            break;
+        }
+        let t = &list[idx];
+        let mark = if snap.playing_id != 0 && t.id == snap.playing_id {
+            "▶"
+        } else {
+            " "
+        };
+        let text = format!(" {}{:2}. {} — {}", mark, idx + 1, t.title, t.user);
+        let style = if idx == snap.sel {
+            Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new()
+        };
+        buf.set_stringn(0, list_area.y + i, &text, w as usize, style);
+    }
+
+    let paused = pr.get("pause").and_then(Value::as_bool).unwrap_or(false);
+    let now_txt = if snap.now.is_empty() {
+        "ничего не играет".to_string()
+    } else {
+        snap.now.clone()
+    };
+    let prefix = if paused { " ❚❚ " } else { " ▶ " };
+    buf.set_stringn(
+        0,
+        chunks[6].y,
+        &format!("{}{}", prefix, now_txt),
+        w.saturating_sub(2) as usize,
+        Style::new().fg(ACCENT),
+    );
+
+    let hint = " / поиск · Tab · u лайки · Enter · a+ · d− · s/l · q ";
+    buf.set_stringn(0, chunks[9].y, hint, w as usize, Style::new().fg(DIM));
+
+    // прогресс-бар
+    let pos = pr.get("time-pos").and_then(Value::as_f64).unwrap_or(0.0);
+    let dur = pr.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
+    let vol = pr.get("volume").and_then(Value::as_f64).unwrap_or(0.0);
+    let barw = (w as i32 - 26).max(10) as usize;
+    let frac = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
+    let filled = ((barw as f64) * frac) as usize;
+    let mut spans: Vec<Span> = vec![Span::raw("[")];
+    if filled > 0 {
+        spans.push(Span::styled("█".repeat(filled), Style::new().fg(ACCENT)));
+    }
+    if barw > filled {
+        spans.push(Span::styled(
+            "░".repeat(barw - filled),
+            Style::new().fg(DIM),
+        ));
+    }
+    spans.push(Span::raw(format!(
+        "] {}/{} vol {}%",
+        fmt_time(pos),
+        fmt_time(dur),
+        vol.round() as i64
+    )));
+    let bar_area = Rect::new(1, chunks[7].y, w.saturating_sub(1), 1);
+    f.render_widget(Paragraph::new(Line::from(spans)), bar_area);
+}
+
+// ─────────────────────── ввод ───────────────────────
+
+fn do_prompt_action(app: &Arc<App>, p: Prompt, name: String) {
+    if name.is_empty() {
+        return;
+    }
+    match p {
+        Prompt::Search => {
+            {
+                let mut s = app.st.lock().unwrap();
+                s.query = name.clone();
+            }
+            do_search(app, name);
+        }
+        Prompt::Likes => load_likes(app, name),
+        Prompt::Save => {
+            let mut s = app.st.lock().unwrap();
+            let items: Vec<Track> = s.queue.iter().map(brief).collect();
+            let n = items.len();
+            s.playlists.insert(name.clone(), items);
+            s.status = format!("плейлист сохранён: {} ({})", name, n);
+            save_playlists(&s);
+        }
+        Prompt::Load => {
+            let mut s = app.st.lock().unwrap();
+            if let Some(list) = s.playlists.get(&name).cloned() {
+                s.queue = list;
+                s.sel[1] = 0;
+                s.off[1] = 0;
+                s.view = View::Queue;
+                s.status = format!("загружен плейлист: {} ({})", name, s.queue.len());
+                save_queue(&s);
+            } else {
+                let names = if s.playlists.is_empty() {
+                    "нет".to_string()
+                } else {
+                    s.playlists.keys().cloned().collect::<Vec<_>>().join(", ")
+                };
+                s.status = format!("нет плейлиста «{}». Есть: {}", name, names);
+            }
+        }
+    }
+}
+
+fn on_key(app: &Arc<App>, key: KeyEvent, running: &mut bool) {
+    if key.modifiers.contains(KeyModifiers::CONTROL)
+        && matches!(key.code, KeyCode::Char('c'))
+    {
+        *running = false;
+        return;
+    }
+
+    // режим ввода
+    let prompt = app.st.lock().unwrap().prompt;
+    if let Some(p) = prompt {
+        let mut action: Option<(Prompt, String)> = None;
+        {
+            let mut s = app.st.lock().unwrap();
+            match key.code {
+                KeyCode::Enter => {
+                    let name = s.buf.trim().to_string();
+                    s.prompt = None;
+                    s.buf.clear();
+                    action = Some((p, name));
+                }
+                KeyCode::Esc => {
+                    s.prompt = None;
+                    s.buf.clear();
+                }
+                KeyCode::Backspace => {
+                    s.buf.pop();
+                }
+                KeyCode::Char(c) if !c.is_control() => s.buf.push(c),
+                _ => {}
+            }
+        }
+        if let Some((p, name)) = action {
+            do_prompt_action(app, p, name);
+        }
+        return;
+    }
+
+    let vi = {
+        let s = app.st.lock().unwrap();
+        if s.view == View::Results {
+            0
+        } else {
+            1
+        }
+    };
+
+    match key.code {
+        KeyCode::Char('q') | KeyCode::Esc => *running = false,
+        KeyCode::Char('/') => {
+            let mut s = app.st.lock().unwrap();
+            s.query.clear();
+            s.prompt = Some(Prompt::Search);
+            s.buf.clear();
+        }
+        KeyCode::Tab => {
+            let mut s = app.st.lock().unwrap();
+            s.view = if s.view == View::Results {
+                View::Queue
+            } else {
+                View::Results
+            };
+            s.status = if s.view == View::Queue {
+                "очередь".into()
+            } else {
+                "результаты".into()
+            };
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            let mut s = app.st.lock().unwrap();
+            s.sel[vi] = s.sel[vi].saturating_sub(1);
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            let mut s = app.st.lock().unwrap();
+            let n = if vi == 0 {
+                s.results.len()
+            } else {
+                s.queue.len()
+            };
+            if n > 0 {
+                s.sel[vi] = (s.sel[vi] + 1).min(n - 1);
+            }
+        }
+        KeyCode::Enter => {
+            let (ctx, idx) = {
+                let s = app.st.lock().unwrap();
+                let ctx = if vi == 0 {
+                    s.results.clone()
+                } else {
+                    s.queue.clone()
+                };
+                (ctx, s.sel[vi] as i64)
+            };
+            if !ctx.is_empty() {
+                play_from(app, ctx, idx);
+            }
+        }
+        KeyCode::Char(' ') => {
+            app.mpv.lock().unwrap().cmd(&["cycle", "pause"], 1000);
+        }
+        KeyCode::Char('a') => {
+            let mut s = app.st.lock().unwrap();
+            if s.view == View::Results {
+                if let Some(t) = s.results.get(s.sel[0]).cloned() {
+                    s.queue.push(brief(&t));
+                    s.status = format!("в очереди: {}", s.queue.len());
+                    save_queue(&s);
+                }
+            } else {
+                s.status = "уже в очереди".into();
+            }
+        }
+        KeyCode::Char('A') => {
+            let mut s = app.st.lock().unwrap();
+            if !s.results.is_empty() {
+                let items: Vec<Track> = s.results.iter().map(brief).collect();
+                s.queue.extend(items);
+                s.status = format!("в очереди: {}", s.queue.len());
+                save_queue(&s);
+            }
+        }
+        KeyCode::Char('d') => {
+            let mut s = app.st.lock().unwrap();
+            if s.view == View::Queue && s.sel[1] < s.queue.len() {
+                let idx = s.sel[1];
+                s.queue.remove(idx);
+                if s.sel[1] >= s.queue.len() {
+                    s.sel[1] = s.queue.len().saturating_sub(1);
+                }
+                s.status = format!("в очереди: {}", s.queue.len());
+                save_queue(&s);
+            }
+        }
+        KeyCode::Char('u') => {
+            let mut s = app.st.lock().unwrap();
+            s.prompt = Some(Prompt::Likes);
+            s.buf.clear();
+        }
+        KeyCode::Char('s') => {
+            let mut s = app.st.lock().unwrap();
+            s.prompt = Some(Prompt::Save);
+            s.buf.clear();
+        }
+        KeyCode::Char('l') => {
+            let mut s = app.st.lock().unwrap();
+            s.prompt = Some(Prompt::Load);
+            s.buf.clear();
+        }
+        KeyCode::Char('n') => {
+            let (ctx, idx) = {
+                let s = app.st.lock().unwrap();
+                let ctx = if vi == 0 {
+                    s.results.clone()
+                } else {
+                    s.queue.clone()
+                };
+                (ctx, s.sel[vi] as i64 + 1)
+            };
+            play_from(app, ctx, idx);
+        }
+        KeyCode::Char('p') => {
+            let (ctx, idx) = {
+                let s = app.st.lock().unwrap();
+                let ctx = if vi == 0 {
+                    s.results.clone()
+                } else {
+                    s.queue.clone()
+                };
+                (ctx, s.sel[vi] as i64 - 1)
+            };
+            play_from(app, ctx, idx);
+        }
+        KeyCode::Right => {
+            app.mpv.lock().unwrap().cmd(&["seek", "5", "relative"], 1000);
+        }
+        KeyCode::Left => {
+            app.mpv.lock().unwrap().cmd(&["seek", "-5", "relative"], 1000);
+        }
+        KeyCode::Char('+') | KeyCode::Char('=') => {
+            app.mpv.lock().unwrap().cmd(&["add", "volume", "5"], 1000);
+        }
+        KeyCode::Char('-') => {
+            app.mpv.lock().unwrap().cmd(&["add", "volume", "-5"], 1000);
+        }
+        KeyCode::Char('r') => {
+            let pos = {
+                let s = app.st.lock().unwrap();
+                if s.playing.is_none() {
+                    None
+                } else {
+                    Some(s.anchor_pos.max(0.0))
+                }
+            };
+            if let Some(pos) = pos {
+                app.status("переподключаю…");
+                reload_stream(app, pos);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn on_mouse(app: &Arc<App>, m: MouseEvent, height: u16, width: u16) {
+    if !matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) {
+        return;
+    }
+    let bar_row = height.saturating_sub(3);
+    if m.row != bar_row {
+        return;
+    }
+    let dur = app
+        .mpv
+        .lock()
+        .unwrap()
+        .prop("duration")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    if dur <= 0.0 {
+        return;
+    }
+    let barw = (width as i32 - 26).max(10) as f64;
+    let frac = ((m.column as f64 - 2.0) / barw).clamp(0.0, 1.0);
+    let pos = frac * dur;
+    app.mpv
+        .lock()
+        .unwrap()
+        .cmd(&["seek", &format!("{:.3}", pos), "absolute"], 1000);
+}
+
+// ─────────────────────── запуск ───────────────────────
+
+fn lock_single() -> Option<File> {
+    let dir = home().join(".cache");
+    let _ = fs::create_dir_all(&dir);
+    let f = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .open(dir.join("ember-music.lock"))
+        .ok()?;
+    let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc == 0 {
+        Some(f)
+    } else {
+        None
+    }
+}
+
+fn proxy_up() -> Option<String> {
+    std::net::TcpStream::connect_timeout(
+        &"127.0.0.1:9888".parse().ok()?,
+        Duration::from_millis(300),
+    )
+    .ok()
+    .map(|_| "http://127.0.0.1:9888".to_string())
+}
+
+fn main() -> io::Result<()> {
+    if lock_single().is_none() {
+        println!("MUSIC уже запущен в другом окне");
+        return Ok(());
+    }
+
+    let proxy = proxy_up();
+    let queue: Vec<Track> = load_json(&cfg("queue.json"), Vec::new());
+    let playlists: BTreeMap<String, Vec<Track>> =
+        load_json(&cfg("playlists.json"), BTreeMap::new());
+    let start_query = env::args().nth(1).unwrap_or_default();
+    let view = if start_query.is_empty() && !queue.is_empty() {
+        View::Queue
+    } else {
+        View::Results
+    };
+
+    let app = Arc::new(App {
+        st: Mutex::new(State {
+            results: Vec::new(),
+            queue,
+            playlists,
+            view,
+            sel: [0, 0],
+            off: [0, 0],
+            query: String::new(),
+            prompt: None,
+            status: "нажми / чтобы искать".into(),
+            buf: String::new(),
+            now: String::new(),
+            playing: None,
+            playing_ctx: Vec::new(),
+            playing_idx: -1,
+            anchor_pos: f64::NAN,
+            anchor_time: 0.0,
+            reloading: false,
+            reload_started: 0.0,
+            blocked: false,
+            has_playing: false,
+        }),
+        mpv: Mutex::new(Mpv::new(proxy.as_deref())),
+        proxy,
+    });
+
+    if !start_query.is_empty() {
+        {
+            let mut s = app.st.lock().unwrap();
+            s.query = start_query.clone();
+        }
+        do_search(&app, start_query);
+    }
+
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen)?;
+    write!(stdout, "\x1b[?1000h\x1b[?1002h\x1b[?1006h")?;
+    stdout.flush()?;
+
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+    terminal.hide_cursor()?;
+    terminal.clear()?;
+
+    let mut running = true;
+    let mut pr = Value::Null;
+    let mut pr_time = 0.0f64;
+
+    while running {
+        let now = now_secs();
+        if pr_time == 0.0 || now - pr_time > 0.25 {
+            pr = poll_mpv(&app);
+            pr_time = now;
+        }
+        watchdog(&app, &pr);
+        terminal.draw(|f| ui(f, &app, &pr))?;
+
+        if event::poll(Duration::from_millis(250))? {
+            match event::read()? {
+                Event::Key(k) => on_key(&app, k, &mut running),
+                Event::Mouse(m) => {
+                    let size = terminal.size()?;
+                    on_mouse(&app, m, size.height, size.width);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    write!(
+        terminal.backend_mut(),
+        "\x1b[?1000l\x1b[?1002l\x1b[?1006l"
+    )?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    terminal.show_cursor()?;
+    disable_raw_mode()?;
+    app.status("выход");
+    Ok(())
+}
