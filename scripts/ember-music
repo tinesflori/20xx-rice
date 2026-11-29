@@ -21,7 +21,8 @@ locale.setlocale(locale.LC_ALL, "")
 
 API = "https://api-v2.soundcloud.com"
 CFG = os.path.expanduser("~/.config/ember/soundcloud.json")
-SOCK = f"/tmp/ember-mpv-{os.getuid()}.sock"
+# сокет свой у каждого процесса: два плеера не мешают друг другу
+SOCK = f"/tmp/ember-mpv-{os.getuid()}-{os.getpid()}.sock"
 PROXY = "http://127.0.0.1:9888"
 DEFAULT_CID = "zQBXL76oebJv6L1OhUMMtNEmdG6Th0wF"
 
@@ -146,6 +147,9 @@ if USE_PROXY:
 class Mpv:
     def __init__(self):
         self.proc = None
+        self.sock = None
+        self.buf = b""
+        self.rid = 0
         self.start()
 
     def start(self):
@@ -165,24 +169,51 @@ class Mpv:
                 return
             time.sleep(0.1)
 
-    def cmd(self, *args, timeout=2):
-        if not os.path.exists(SOCK):
-            return None
+    def _close(self):
         try:
-            s = socket.socket(socket.AF_UNIX)
-            s.settimeout(timeout)
-            s.connect(SOCK)
-            s.sendall((json.dumps({"command": list(args)}) + "\n").encode())
-            buf = b""
-            while b"\n" not in buf:
-                ch = s.recv(4096)
-                if not ch:
-                    break
-                buf += ch
-            s.close()
-            return json.loads(buf.split(b"\n")[0].decode())
-        except Exception:
-            return None
+            if self.sock:
+                self.sock.close()
+        except OSError:
+            pass
+        self.sock = None
+        self.buf = b""
+
+    def _connect(self):
+        self._close()
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(1.0)
+        s.connect(SOCK)
+        self.sock = s
+
+    def cmd(self, *args, timeout=1.0):
+        """Команда по постоянному соединению: без коннекта на каждый кадр."""
+        for attempt in (0, 1):
+            try:
+                if self.sock is None:
+                    self._connect()
+                self.sock.settimeout(timeout)
+                self.rid += 1
+                rid = self.rid
+                self.sock.sendall((json.dumps(
+                    {"command": list(args), "request_id": rid}) + "\n").encode())
+                while True:
+                    while b"\n" not in self.buf:
+                        chunk = self.sock.recv(65536)
+                        if not chunk:
+                            raise OSError("mpv закрыл соединение")
+                        self.buf += chunk
+                    line, self.buf = self.buf.split(b"\n", 1)
+                    try:
+                        msg = json.loads(line.decode())
+                    except ValueError:
+                        continue
+                    if msg.get("request_id") == rid:
+                        return msg
+            except (OSError, socket.timeout):
+                self._close()
+                if attempt:
+                    return None
+        return None
 
     def prop(self, name):
         r = self.cmd("get_property", name)
@@ -192,7 +223,7 @@ class Mpv:
         self.cmd("loadfile", url, "replace")
 
     def quit(self):
-        self.cmd("quit")
+        self.cmd("quit", timeout=0.5)
         if self.proc:
             try:
                 self.proc.terminate()
@@ -252,6 +283,8 @@ class App:
         self.reloading = False
         self.reload_started = 0.0
         self.blocked = False
+        self._pr = None
+        self._pr_time = 0.0
         if start_query:
             self.query = start_query
             self.do_search(start_query)
@@ -365,9 +398,14 @@ class App:
 
     # --- свойства mpv + сторож ---
     def poll(self):
-        keys = ("time-pos", "duration", "pause", "volume",
-                "idle-active", "eof-reached", "paused-for-cache")
-        return {k: self.mpv.prop(k) for k in keys}
+        # не дёргаем mpv на каждое нажатие — только раз в 250 мс
+        now = time.time()
+        if self._pr is None or now - self._pr_time > 0.25:
+            keys = ("time-pos", "duration", "pause", "volume",
+                    "idle-active", "eof-reached", "paused-for-cache")
+            self._pr = {k: self.mpv.prop(k) for k in keys}
+            self._pr_time = now
+        return self._pr
 
     def reload_stream(self, pos):
         if self.playing_track is None:
@@ -454,13 +492,16 @@ class App:
             s.attroff(curses.color_pair(2))
 
             s.attron(curses.color_pair(4))
-            s.addstr(1, 1, ("поиск: " + self.query)[:w - 2])
+            if self.prompt == "search":
+                s.addstr(1, 1, ("поиск: " + self.buf + "_")[:w - 2])
+            else:
+                s.addstr(1, 1, ("поиск: " + self.query)[:w - 2])
             s.attroff(curses.color_pair(4))
 
-            if self.prompt == "likes":
-                hint = "ник SoundCloud: "
-            elif self.prompt in ("save", "load"):
-                hint = "имя плейлиста: "
+            if self.prompt in ("likes", "save", "load"):
+                hint = {"likes": "ник SoundCloud: ",
+                        "save": "имя плейлиста: ",
+                        "load": "имя плейлиста: "}[self.prompt]
                 s.attron(curses.color_pair(1))
                 s.addstr(2, 1, (hint + self.buf + "_")[:w - 2])
                 s.attroff(curses.color_pair(1))
@@ -535,7 +576,7 @@ class App:
         curses.init_pair(4, ACCENT2, -1)
         self.scr.timeout(250)
         try:
-            curses.mousemask(curses.ALL_MOUSE_EVENTS)
+            curses.mousemask(curses.BUTTON1_CLICKED)
         except Exception:
             pass
 
@@ -655,11 +696,22 @@ class App:
 
 
 def main():
+    import fcntl
+    lockpath = os.path.expanduser("~/.cache/ember-music.lock")
+    os.makedirs(os.path.dirname(lockpath), exist_ok=True)
+    lock = open(lockpath, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("MUSIC уже запущен в другом окне")
+        return
     q = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
         curses.wrapper(lambda s: App(s, q).run())
     except KeyboardInterrupt:
         pass
+    finally:
+        lock.close()
 
 
 if __name__ == "__main__":
