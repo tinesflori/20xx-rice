@@ -5,8 +5,6 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::io::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -115,12 +113,44 @@ impl App {
 
 // ─────────────────────── пути и json ───────────────────────
 
+#[cfg(unix)]
 fn home() -> PathBuf {
     PathBuf::from(env::var("HOME").unwrap_or_else(|_| ".".into()))
 }
 
+#[cfg(windows)]
+fn home() -> PathBuf {
+    PathBuf::from(env::var("USERPROFILE").unwrap_or_else(|_| ".".into()))
+}
+
+#[cfg(unix)]
+fn config_dir() -> PathBuf {
+    home().join(".config/ember")
+}
+
+#[cfg(windows)]
+fn config_dir() -> PathBuf {
+    env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| home())
+        .join("ember")
+}
+
+#[cfg(unix)]
+fn cache_dir() -> PathBuf {
+    home().join(".cache/ember")
+}
+
+#[cfg(windows)]
+fn cache_dir() -> PathBuf {
+    env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| home())
+        .join("ember")
+}
+
 fn cfg(name: &str) -> PathBuf {
-    home().join(".config/ember").join(name)
+    config_dir().join(name)
 }
 
 fn now_secs() -> f64 {
@@ -472,68 +502,258 @@ fn stream_url(proxy: Option<&str>, t: &Track) -> Result<String, StreamErr> {
 
 // ─────────────────────── mpv ───────────────────────
 
-fn mpv_sock() -> PathBuf {
-    let uid = unsafe { libc::getuid() };
-    PathBuf::from(format!("/tmp/ember-mpv-{}-{}.sock", uid, std::process::id()))
+#[cfg(unix)]
+mod ipc {
+    use std::io::{self, Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    pub struct Conn {
+        stream: UnixStream,
+    }
+
+    impl Conn {
+        pub fn connect(addr: &str) -> io::Result<Conn> {
+            Ok(Conn {
+                stream: UnixStream::connect(addr)?,
+            })
+        }
+
+        pub fn send(&mut self, data: &[u8]) -> io::Result<()> {
+            self.stream.write_all(data)
+        }
+
+        pub fn read_timeout(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
+            self.stream.set_read_timeout(Some(timeout))?;
+            self.stream.read(buf)
+        }
+    }
+}
+
+#[cfg(windows)]
+mod ipc {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::io::{self, BufRead, BufReader, Write};
+    use std::os::windows::io::FromRawHandle;
+    use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+    use std::thread;
+    use std::time::Duration;
+
+    pub struct Conn {
+        file: File,
+        lines: Receiver<String>,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateFileW(
+            name: *const u16,
+            access: u32,
+            share: u32,
+            sa: *mut c_void,
+            disposition: u32,
+            flags: u32,
+            template: *mut c_void,
+        ) -> *mut c_void;
+    }
+
+    fn open_pipe(path: &str) -> io::Result<File> {
+        const GENERIC_READ_WRITE: u32 = 0x8000_0000 | 0x4000_0000;
+        const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+        const OPEN_EXISTING: u32 = 3;
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ_WRITE,
+                FILE_SHARE_READ_WRITE,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle as isize == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(unsafe { File::from_raw_handle(handle) })
+    }
+
+    impl Conn {
+        pub fn connect(addr: &str) -> io::Result<Conn> {
+            let file = open_pipe(addr)?;
+            let reader = BufReader::new(file.try_clone()?);
+            let (tx, rx) = channel::<String>();
+            thread::spawn(move || {
+                for line in reader.lines() {
+                    match line {
+                        Ok(l) => {
+                            if tx.send(l).is_err() {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+            Ok(Conn { file, lines: rx })
+        }
+
+        pub fn send(&mut self, data: &[u8]) -> io::Result<()> {
+            self.file.write_all(data)?;
+            self.file.flush()
+        }
+
+        pub fn recv_line(&mut self, timeout: Duration) -> io::Result<Option<String>> {
+            match self.lines.recv_timeout(timeout) {
+                Ok(line) => Ok(Some(line)),
+                Err(RecvTimeoutError::Timeout) => Ok(None),
+                Err(RecvTimeoutError::Disconnected) => {
+                    Err(io::Error::new(io::ErrorKind::UnexpectedEof, "mpv закрыл канал"))
+                }
+            }
+        }
+    }
+}
+
+fn mpv_target() -> String {
+    let pid = std::process::id();
+    #[cfg(unix)]
+    {
+        format!("/tmp/ember-mpv-{}-{}.sock", unsafe { libc::getuid() }, pid)
+    }
+    #[cfg(windows)]
+    {
+        format!(r"\\.\pipe\ember-mpv-{}", pid)
+    }
 }
 
 struct Mpv {
-    sock: PathBuf,
+    addr: String,
     child: Option<Child>,
-    stream: Option<UnixStream>,
+    conn: Option<ipc::Conn>,
+    #[cfg_attr(windows, allow(dead_code))]
     buf: Vec<u8>,
     rid: u64,
 }
 
 impl Mpv {
     fn new(proxy: Option<&str>) -> Mpv {
-        let sock = mpv_sock();
-        let _ = fs::remove_file(&sock);
+        let addr = mpv_target();
+        #[cfg(unix)]
+        let _ = fs::remove_file(&addr);
         let mut cmd = Command::new("mpv");
         cmd.arg("--no-video")
             .arg("--idle=yes")
             .arg("--really-quiet")
             .arg("--no-terminal")
-            .arg(format!("--input-ipc-server={}", sock.display()))
+            .arg(format!("--input-ipc-server={}", addr))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         if let Some(p) = proxy {
             cmd.arg(format!("--http-proxy={}", p));
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
         let child = cmd.spawn().ok();
         let mut m = Mpv {
-            sock,
+            addr,
             child,
-            stream: None,
+            conn: None,
             buf: Vec::new(),
             rid: 0,
         };
-        for _ in 0..50 {
-            if m.sock.exists() {
-                break;
+        let mut last_err = None;
+        for _ in 0..150 {
+            match m.connect() {
+                Ok(()) => {
+                    last_err = None;
+                    break;
+                }
+                Err(e) => last_err = Some(e),
             }
             thread::sleep(Duration::from_millis(100));
         }
-        m.stream = UnixStream::connect(&m.sock).ok();
+        if m.conn.is_none() && env::var("EMBER_IPC_DEBUG").is_ok() {
+            eprintln!(
+                "ipc: {} не подключён: {}",
+                m.addr,
+                last_err.map(|e| e.to_string()).unwrap_or_default()
+            );
+            if let Some(c) = m.child.as_mut() {
+                eprintln!("mpv статус: {:?}", c.try_wait());
+            }
+        }
         m
     }
 
     fn connect(&mut self) -> io::Result<()> {
-        self.stream = Some(UnixStream::connect(&self.sock)?);
+        self.conn = Some(ipc::Conn::connect(&self.addr)?);
         self.buf.clear();
         Ok(())
     }
 
+    #[cfg(unix)]
     fn take_line(&mut self) -> Option<String> {
         let pos = self.buf.iter().position(|&b| b == b'\n')?;
         let line: Vec<u8> = self.buf.drain(..=pos).collect();
         Some(String::from_utf8_lossy(&line[..line.len().saturating_sub(1)]).into_owned())
     }
 
+    #[cfg(unix)]
+    fn next_line(&mut self, timeout: Duration) -> io::Result<Option<String>> {
+        loop {
+            if let Some(line) = self.take_line() {
+                return Ok(Some(line));
+            }
+            let conn = match self.conn.as_mut() {
+                Some(c) => c,
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotConnected,
+                        "нет соединения",
+                    ))
+                }
+            };
+            let mut tmp = [0u8; 8192];
+            match conn.read_timeout(&mut tmp, timeout) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "mpv закрыл сокет",
+                    ))
+                }
+                Ok(n) => self.buf.extend_from_slice(&tmp[..n]),
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        || e.kind() == io::ErrorKind::TimedOut =>
+                {
+                    return Ok(None)
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn next_line(&mut self, timeout: Duration) -> io::Result<Option<String>> {
+        match self.conn.as_mut() {
+            Some(c) => c.recv_line(timeout),
+            None => Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "нет соединения",
+            )),
+        }
+    }
+
     fn cmd(&mut self, args: &[&str], timeout_ms: u64) -> Option<Value> {
         'attempts: for attempt in 0..2 {
-            if self.stream.is_none() && self.connect().is_err() {
+            if self.conn.is_none() && self.connect().is_err() {
                 if attempt == 1 {
                     return None;
                 }
@@ -542,47 +762,36 @@ impl Mpv {
             self.rid += 1;
             let rid = self.rid;
             let msg = json!({"command": args, "request_id": rid}).to_string() + "\n";
-            {
-                let s = self.stream.as_mut()?;
-                if s.write_all(msg.as_bytes()).is_err() {
-                    self.stream = None;
-                    continue;
-                }
+            let sent = match self.conn.as_mut() {
+                Some(c) => c.send(msg.as_bytes()).is_ok(),
+                None => false,
+            };
+            if !sent {
+                self.conn = None;
+                continue;
             }
             let start = Instant::now();
             loop {
-                if let Some(line) = self.take_line() {
-                    if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                        if v.get("request_id").and_then(Value::as_u64) == Some(rid) {
-                            return Some(v);
-                        }
-                    }
-                    continue;
-                }
                 let elapsed = start.elapsed().as_millis() as u64;
                 if elapsed >= timeout_ms {
-                    self.stream = None;
+                    self.conn = None;
                     continue 'attempts;
                 }
-                let n = {
-                    let s = match self.stream.as_mut() {
-                        Some(s) => s,
-                        None => continue 'attempts,
-                    };
-                    let _ = s.set_read_timeout(Some(Duration::from_millis(
-                        (timeout_ms - elapsed).max(50),
-                    )));
-                    let mut tmp = [0u8; 8192];
-                    match s.read(&mut tmp) {
-                        Ok(0) => None,
-                        Ok(n) => Some(tmp[..n].to_vec()),
-                        Err(_) => None,
+                let remaining = Duration::from_millis((timeout_ms - elapsed).max(50));
+                match self.next_line(remaining) {
+                    Ok(Some(line)) => {
+                        if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                            if v.get("request_id").and_then(Value::as_u64) == Some(rid) {
+                                return Some(v);
+                            }
+                        }
                     }
-                };
-                match n {
-                    Some(chunk) => self.buf.extend_from_slice(&chunk),
-                    None => {
-                        self.stream = None;
+                    Ok(None) => {
+                        self.conn = None;
+                        continue 'attempts;
+                    }
+                    Err(_) => {
+                        self.conn = None;
                         continue 'attempts;
                     }
                 }
@@ -606,7 +815,8 @@ impl Mpv {
             let _ = c.kill();
             let _ = c.wait();
         }
-        let _ = fs::remove_file(&self.sock);
+        #[cfg(unix)]
+        let _ = fs::remove_file(&self.addr);
     }
 }
 
@@ -701,7 +911,7 @@ fn cover_url(raw: &Value) -> Option<String> {
 }
 
 fn prepare_cover(app: &Arc<App>, t: Track) {
-    let dir = home().join(".cache/ember/covers");
+    let dir = cache_dir().join("covers");
     let _ = fs::create_dir_all(&dir);
     let png = dir.join(format!("{}.png", t.id));
     if png.exists() {
@@ -1437,15 +1647,15 @@ fn draw_cover(term: &mut Term, app: &Arc<App>) -> io::Result<()> {
 // ─────────────────────── запуск ───────────────────────
 
 fn lock_single() -> Option<File> {
-    let dir = home().join(".cache");
+    use fs2::FileExt;
+    let dir = cache_dir();
     let _ = fs::create_dir_all(&dir);
     let f = OpenOptions::new()
         .create(true)
         .write(true)
         .open(dir.join("ember-music.lock"))
         .ok()?;
-    let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc == 0 {
+    if f.try_lock_exclusive().is_ok() {
         Some(f)
     } else {
         None
@@ -1461,7 +1671,93 @@ fn proxy_up() -> Option<String> {
     .map(|_| "http://127.0.0.1:9888".to_string())
 }
 
+fn probe(query: &str) -> i32 {
+    let proxy = proxy_up();
+    match search_tracks(proxy.as_deref(), query) {
+        Ok(v) => {
+            println!("найдено: {}", v.len());
+            for t in v.iter().take(5) {
+                println!("{} — {}", t.title, t.user);
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("ошибка: {}", e);
+            1
+        }
+    }
+}
+
+#[cfg(windows)]
+fn ipc_connect_test(addr: &str) -> i32 {
+    match ipc::Conn::connect(addr) {
+        Ok(mut c) => {
+            if c.send(b"{\"command\":[\"get_property\",\"mpv-version\"],\"request_id\":1}\n")
+                .is_err()
+            {
+                eprintln!("write: ошибка");
+                return 1;
+            }
+            match c.recv_line(Duration::from_secs(3)) {
+                Ok(Some(line)) => {
+                    println!("{}", line);
+                    0
+                }
+                Ok(None) => {
+                    eprintln!("read: таймаут");
+                    1
+                }
+                Err(e) => {
+                    eprintln!("read: {}", e);
+                    1
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("connect: {}", e);
+            1
+        }
+    }
+}
+
 fn main() -> io::Result<()> {
+    let first = env::args().nth(1).unwrap_or_default();
+    if first == "--version" {
+        println!("ember-music {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if first == "--probe" {
+        let q = env::args().nth(2).unwrap_or_else(|| "kira".into());
+        std::process::exit(probe(&q));
+    }
+    if first == "--ipc-connect" {
+        let addr = env::args().nth(2).unwrap_or_default();
+        #[cfg(windows)]
+        std::process::exit(ipc_connect_test(&addr));
+        #[cfg(unix)]
+        {
+            let _ = addr;
+            eprintln!("только для Windows-теста");
+            std::process::exit(1);
+        }
+    }
+    if first == "--ipc-test" {
+        let proxy = proxy_up();
+        let mut m = Mpv::new(proxy.as_deref());
+        match m.prop("mpv-version") {
+            Some(v) => {
+                println!("mpv ipc ok: {}", v);
+                m.quit();
+                return Ok(());
+            }
+            None => {
+                eprintln!("mpv ipc: нет ответа");
+                m.quit();
+                std::process::exit(1);
+            }
+        }
+    }
+
     if lock_single().is_none() {
         println!("MUSIC уже запущен в другом окне");
         return Ok(());
@@ -1471,7 +1767,7 @@ fn main() -> io::Result<()> {
     let queue: Vec<Track> = load_json(&cfg("queue.json"), Vec::new());
     let playlists: BTreeMap<String, Vec<Track>> =
         load_json(&cfg("playlists.json"), BTreeMap::new());
-    let start_query = env::args().nth(1).unwrap_or_default();
+    let start_query = first;
     let view = if start_query.is_empty() && !queue.is_empty() {
         View::Queue
     } else {

@@ -97,6 +97,23 @@ chmod +x ~/.local/bin/ember-music
 Для звука всё равно нужен `mpv` в системе: `sudo pacman -S mpv` (или пакет
 `mpv` из репозитория дистрибутива). Обложки рисуются через kitty graphics.
 
+### Windows
+
+Плеер собирается и под Windows — готовый `.exe` лежит там же, в
+[Releases](https://github.com/tinesflori/20xx-rice/releases/latest):
+
+```powershell
+# 1. скачай ember-music-windows-x86_64.exe
+# 2. поставь mpv (нужен для звука): scoop install mpv  (или winget / mpv.io)
+# 3. запусти в Windows Terminal:
+.\ember-music-windows-x86_64.exe kira
+```
+
+- очередь и плейлисты: `%APPDATA%\ember`
+- кэш: `%LOCALAPPDATA%\ember`
+- обложки альбомов в Windows пока не рисуются (нужен kitty-протокол), остальное
+  работает: поиск, очередь, плейлисты, лайки, перемотка, клик по полосе.
+
 ### Десктоп и другие разрешения
 
 Тема не привязана к ноутбуку:

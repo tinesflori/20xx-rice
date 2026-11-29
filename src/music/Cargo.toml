@@ -1,6 +1,6 @@
 [package]
 name = "ember-music"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "20XX rice: terminal SoundCloud player"
 
@@ -11,9 +11,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2.12", features = ["json"] }
 regex = "1"
-libc = "0.2"
+fs2 = "0.4"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [profile.release]
 opt-level = 2

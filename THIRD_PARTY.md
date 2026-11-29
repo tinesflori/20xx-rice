@@ -43,6 +43,7 @@ fetched by `cargo`):
 | regex | MIT / Apache-2.0 |
 | libc | MIT / Apache-2.0 |
 | base64 | MIT / Apache-2.0 |
+| fs2 | MIT / Apache-2.0 |
 
 ## Not included
 

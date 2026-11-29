@@ -97,6 +97,23 @@ chmod +x ~/.local/bin/ember-music
 You still need `mpv` for playback (`sudo pacman -S mpv` or your distro package).
 Album art uses the kitty graphics protocol.
 
+### Windows
+
+The player also builds for Windows — grab the `.exe` from
+[Releases](https://github.com/tinesflori/20xx-rice/releases/latest):
+
+```powershell
+# 1. download ember-music-windows-x86_64.exe
+# 2. install mpv (required for sound): scoop install mpv  (or winget / mpv.io)
+# 3. run it in Windows Terminal:
+.\ember-music-windows-x86_64.exe kira
+```
+
+- queue and playlists: `%APPDATA%\ember`
+- cache: `%LOCALAPPDATA%\ember`
+- album art is not drawn on Windows yet (needs the kitty protocol); everything
+  else works: search, queue, playlists, likes, seeking, progress-bar clicks.
+
 ### Desktops and other resolutions
 
 The theme is not laptop-only:
