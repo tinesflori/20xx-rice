@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -77,6 +79,7 @@ struct State {
     buf: String,
     status: String,
     now: String,
+    cover: Option<PathBuf>,
     playing: Option<Track>,
     playing_ctx: Vec<Track>,
     playing_idx: i64,
@@ -88,11 +91,21 @@ struct State {
     has_playing: bool,
 }
 
+struct CoverUi {
+    image_id: i64,
+    placement: Option<(u16, u16, u16, u16)>,
+}
+
 struct App {
     st: Mutex<State>,
     mpv: Mutex<Mpv>,
     proxy: Option<String>,
+    kitty: bool,
+    art: Mutex<Option<Rect>>,
+    cover_ui: Mutex<CoverUi>,
 }
+
+type Term = Terminal<CrosstermBackend<io::Stdout>>;
 
 impl App {
     fn status(&self, s: impl Into<String>) {
@@ -211,6 +224,28 @@ fn http_get(
         Err(ureq::Error::Status(code, resp)) => {
             let body = resp.into_string().unwrap_or_default();
             Ok((code, body))
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn http_bytes(proxy: Option<&str>, url: &str, timeout: u64) -> Result<Vec<u8>, String> {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(timeout))
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36");
+    if let Some(p) = proxy {
+        if let Ok(pr) = ureq::Proxy::new(p) {
+            builder = builder.proxy(pr);
+        }
+    }
+    let agent = builder.build();
+    match agent.get(url).call() {
+        Ok(resp) => {
+            let mut v = Vec::new();
+            resp.into_reader()
+                .read_to_end(&mut v)
+                .map_err(|e| e.to_string())?;
+            Ok(v)
         }
         Err(e) => Err(e.to_string()),
     }
@@ -623,13 +658,16 @@ fn start_track(app: &Arc<App>, t: Track, ctx: &[Track], idx: i64) -> bool {
             s.blocked = false;
             s.has_playing = true;
             s.now = format!("{} — {}", t.title, t.user);
-            s.playing = Some(t);
+            s.cover = None;
+            s.playing = Some(t.clone());
             s.playing_ctx = ctx.to_vec();
             s.playing_idx = idx;
             s.anchor_pos = 0.0;
             s.anchor_time = now_secs();
             s.reloading = false;
             s.status = "играет".into();
+            drop(s);
+            prepare_cover(app, t);
             true
         }
         Ok(_) => {
@@ -647,6 +685,69 @@ fn start_track(app: &Arc<App>, t: Track, ctx: &[Track], idx: i64) -> bool {
             false
         }
     }
+}
+
+fn cover_url(raw: &Value) -> Option<String> {
+    if let Some(a) = raw.get("artwork_url").and_then(Value::as_str) {
+        if !a.is_empty() {
+            return Some(a.replace("-large.", "-t500x500.").replace("-large", "-t500x500"));
+        }
+    }
+    raw.get("user")
+        .and_then(|u| u.get("avatar_url"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn prepare_cover(app: &Arc<App>, t: Track) {
+    let dir = home().join(".cache/ember/covers");
+    let _ = fs::create_dir_all(&dir);
+    let png = dir.join(format!("{}.png", t.id));
+    if png.exists() {
+        let mut s = app.st.lock().unwrap();
+        if s.playing.as_ref().map(|p| p.id) == Some(t.id) {
+            s.cover = Some(png);
+        }
+        return;
+    }
+    let app = Arc::clone(app);
+    thread::spawn(move || {
+        let raw = match &t.raw {
+            Some(r) => r.clone(),
+            None => match api(app.proxy.as_deref(), &format!("/tracks/{}", t.id), &[]) {
+                Ok(v) => v,
+                Err(_) => return,
+            },
+        };
+        let Some(url) = cover_url(&raw) else {
+            return;
+        };
+        let jpg = dir.join(format!("{}.jpg", t.id));
+        if !jpg.exists() {
+            let Ok(bytes) = http_bytes(app.proxy.as_deref(), &url, 25) else {
+                return;
+            };
+            if bytes.is_empty() || fs::write(&jpg, &bytes).is_err() {
+                return;
+            }
+        }
+        let ok = Command::new("magick")
+            .arg(&jpg)
+            .arg("-resize")
+            .arg("512x512")
+            .arg(&png)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            let _ = fs::remove_file(&jpg);
+            let mut s = app.st.lock().unwrap();
+            if s.playing.as_ref().map(|p| p.id) == Some(t.id) {
+                s.cover = Some(png.clone());
+            }
+        }
+    });
 }
 
 fn play_from(app: &Arc<App>, ctx: Vec<Track>, idx: i64) {
@@ -790,6 +891,7 @@ struct Snap {
     status: String,
     now: String,
     playing_id: i64,
+    cover: bool,
 }
 
 fn snapshot(app: &Arc<App>, rows: usize) -> Snap {
@@ -822,6 +924,7 @@ fn snapshot(app: &Arc<App>, rows: usize) -> Snap {
         status: s.status.clone(),
         now: s.now.clone(),
         playing_id: s.playing.as_ref().map(|t| t.id).unwrap_or(0),
+        cover: s.cover.is_some(),
     }
 }
 
@@ -848,6 +951,27 @@ fn ui(f: &mut Frame, app: &Arc<App>, pr: &Value) {
     .split(area);
 
     let snap = snapshot(app, chunks[4].height as usize);
+    let content = chunks[4];
+    let art = if app.kitty && snap.cover && content.width >= 78 && content.height >= 8 {
+        let rows = content.height.min(14);
+        let cols = rows
+            .saturating_mul(2)
+            .min(content.width.saturating_sub(45));
+        if cols >= 16 {
+            Some(Rect::new(
+                content.x + content.width - cols,
+                content.y,
+                cols,
+                rows,
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    *app.art.lock().unwrap() = art;
+    let list_w = art.map(|r| r.x).unwrap_or(w);
     let buf = f.buffer_mut();
 
     buf.set_stringn(0, 0, " MUSIC ", w as usize, Style::new().fg(ACCENT));
@@ -908,7 +1032,7 @@ fn ui(f: &mut Frame, app: &Arc<App>, pr: &Value) {
         } else {
             Style::new()
         };
-        buf.set_stringn(0, list_area.y + i, &text, w as usize, style);
+        buf.set_stringn(0, list_area.y + i, &text, list_w as usize, style);
     }
 
     let paused = pr.get("pause").and_then(Value::as_bool).unwrap_or(false);
@@ -1229,6 +1353,88 @@ fn on_mouse(app: &Arc<App>, m: MouseEvent, height: u16, width: u16) {
         .cmd(&["seek", &format!("{:.3}", pos), "absolute"], 1000);
 }
 
+// ─────────────────────── обложка в kitty ───────────────────────
+
+fn delete_images(term: &mut Term) -> io::Result<()> {
+    let out = term.backend_mut();
+    out.write_all(b"\x1b_Ga=d,d=A,q=2\x1b\\")?;
+    out.flush()
+}
+
+fn transmit_image(term: &mut Term, id: i64, data: &[u8]) -> io::Result<()> {
+    let b64 = B64.encode(data);
+    let chunks: Vec<&[u8]> = b64.as_bytes().chunks(3000).collect();
+    let out = term.backend_mut();
+    for (i, chunk) in chunks.iter().enumerate() {
+        let last = i + 1 == chunks.len();
+        let m = if last { 0 } else { 1 };
+        if i == 0 {
+            write!(out, "\x1b_Ga=t,f=100,i={},q=2,m={};", id, m)?;
+        } else {
+            write!(out, "\x1b_Gm={},i={};", m, id)?;
+        }
+        out.write_all(chunk)?;
+        out.write_all(b"\x1b\\")?;
+    }
+    out.flush()
+}
+
+fn place_image(term: &mut Term, id: i64, art: Rect) -> io::Result<()> {
+    let out = term.backend_mut();
+    write!(
+        out,
+        "\x1b7\x1b[{};{}H\x1b_Ga=p,i={},p=1,c={},r={},q=2\x1b\\\x1b8",
+        art.y + 1,
+        art.x + 1,
+        id,
+        art.width,
+        art.height
+    )?;
+    out.flush()
+}
+
+fn draw_cover(term: &mut Term, app: &Arc<App>) -> io::Result<()> {
+    let art = *app.art.lock().unwrap();
+    let (id, path) = {
+        let s = app.st.lock().unwrap();
+        match (&s.playing, &s.cover) {
+            (Some(t), Some(p)) if t.id != 0 => (t.id, Some(p.clone())),
+            _ => (0, None),
+        }
+    };
+    let mut cs = app.cover_ui.lock().unwrap();
+    let Some(art) = art.filter(|_| id != 0 && path.is_some()) else {
+        if cs.image_id != 0 {
+            delete_images(term)?;
+            cs.image_id = 0;
+            cs.placement = None;
+        }
+        return Ok(());
+    };
+    let key = (art.x, art.y, art.width, art.height);
+    if cs.image_id != id || (cs.placement.is_some() && cs.placement != Some(key)) {
+        delete_images(term)?;
+        cs.image_id = 0;
+        cs.placement = None;
+    }
+    if cs.image_id != id {
+        if let Some(p) = path {
+            match fs::read(&p) {
+                Ok(data) => {
+                    transmit_image(term, id, &data)?;
+                    cs.image_id = id;
+                }
+                Err(_) => return Ok(()),
+            }
+        }
+    }
+    if cs.placement != Some(key) {
+        place_image(term, id, art)?;
+        cs.placement = Some(key);
+    }
+    Ok(())
+}
+
 // ─────────────────────── запуск ───────────────────────
 
 fn lock_single() -> Option<File> {
@@ -1273,6 +1479,10 @@ fn main() -> io::Result<()> {
         View::Results
     };
 
+    let kitty = env::var("KITTY_WINDOW_ID").is_ok()
+        || env::var("TERM")
+            .map(|t| t.contains("kitty"))
+            .unwrap_or(false);
     let app = Arc::new(App {
         st: Mutex::new(State {
             results: Vec::new(),
@@ -1286,6 +1496,7 @@ fn main() -> io::Result<()> {
             status: "нажми / чтобы искать".into(),
             buf: String::new(),
             now: String::new(),
+            cover: None,
             playing: None,
             playing_ctx: Vec::new(),
             playing_idx: -1,
@@ -1298,6 +1509,12 @@ fn main() -> io::Result<()> {
         }),
         mpv: Mutex::new(Mpv::new(proxy.as_deref())),
         proxy,
+        kitty,
+        art: Mutex::new(None),
+        cover_ui: Mutex::new(CoverUi {
+            image_id: 0,
+            placement: None,
+        }),
     });
 
     if !start_query.is_empty() {
@@ -1331,6 +1548,9 @@ fn main() -> io::Result<()> {
         }
         watchdog(&app, &pr);
         terminal.draw(|f| ui(f, &app, &pr))?;
+        if app.kitty {
+            draw_cover(&mut terminal, &app)?;
+        }
 
         if event::poll(Duration::from_millis(250))? {
             match event::read()? {
@@ -1344,6 +1564,9 @@ fn main() -> io::Result<()> {
         }
     }
 
+    if app.kitty && app.cover_ui.lock().unwrap().image_id != 0 {
+        delete_images(&mut terminal)?;
+    }
     write!(
         terminal.backend_mut(),
         "\x1b[?1000l\x1b[?1002l\x1b[?1006l"

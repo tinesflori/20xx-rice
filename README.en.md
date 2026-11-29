@@ -31,7 +31,8 @@ zsh with autosuggestions, and a SoundCloud TUI player.
 - **dunst** — themed notifications.
 - **tmux** — themed status bar.
 - **MUSIC** — a terminal SoundCloud player written in Rust (ratatui + mpv):
-  Russian and English search, queue, playlists, likes.
+  Russian and English search, queue, playlists, likes. Album art is shown on
+  the right (kitty graphics, cached in `~/.cache/ember/covers`).
 
 ## Requirements
 
