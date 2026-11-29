@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""
+ember-http-bridge — HTTP-прокси (CONNECT), который ходит через SOCKS5 zapret.
+Слушает 127.0.0.1:9888, апстрим — 127.0.0.1:987.
+Нужен, чтобы mpv и Python умели пользоваться zapret (они не умеют SOCKS).
+"""
+import socket
+import socketserver
+import struct
+import threading
+
+LISTEN = ("127.0.0.1", 9888)
+SOCKS = ("127.0.0.1", 987)
+
+
+def socks_connect(host, port, timeout=15):
+    s = socket.create_connection(SOCKS, timeout=timeout)
+    s.sendall(b"\x05\x01\x00")
+    if s.recv(2) != b"\x05\x00":
+        raise OSError("socks: greet failed")
+    hb = host.encode("idna")
+    s.sendall(b"\x05\x01\x00\x03" + bytes([len(hb)]) + hb + struct.pack("!H", port))
+    rep = s.recv(10)
+    if len(rep) < 2 or rep[1] != 0:
+        raise OSError("socks: connect failed")
+    return s
+
+
+def relay(a, b):
+    def pump(src, dst):
+        try:
+            while True:
+                chunk = src.recv(65536)
+                if not chunk:
+                    break
+                dst.sendall(chunk)
+        except Exception:
+            pass
+        finally:
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except Exception:
+                pass
+
+    t = threading.Thread(target=pump, args=(b, a), daemon=True)
+    t.start()
+    pump(a, b)
+    t.join(timeout=1)
+
+
+class Handler(socketserver.BaseRequestHandler):
+    def handle(self):
+        try:
+            data = self.request.recv(65536)
+            if not data:
+                return
+            line = data.split(b"\r\n", 1)[0].decode("latin-1")
+            parts = line.split()
+            if len(parts) >= 2 and parts[0].upper() == "CONNECT":
+                host, _, port = parts[1].rpartition(":")
+                up = socks_connect(host, int(port or 443))
+                self.request.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                relay(self.request, up)
+                up.close()
+            elif len(parts) >= 3 and parts[1].startswith("http://"):
+                rest = parts[1][7:]
+                hostport, _, path = rest.partition("/")
+                host, _, port = hostport.rpartition(":")
+                port = int(port or 80)
+                up = socks_connect(host, port)
+                up.sendall(data)
+                self.request.sendall(up.recv(65536))
+                relay(self.request, up)
+                up.close()
+            else:
+                self.request.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+        except Exception:
+            try:
+                self.request.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            except Exception:
+                pass
+
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+if __name__ == "__main__":
+    with Server(LISTEN, Handler) as srv:
+        srv.serve_forever()

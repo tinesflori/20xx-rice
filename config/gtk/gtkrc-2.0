@@ -1,0 +1,29 @@
+# 20XX (dynamic) — сгенерировано автоматически
+gtk-theme-name = "Ember-GTK"
+gtk-icon-theme-name = "Qogir-Dark"
+gtk-font-name = "JetBrains Mono 9"
+gtk-cursor-theme-name = "Adwaita"
+gtk-cursor-theme-size = 20
+gtk-toolbar-style = GTK_TOOLBAR_ICONS
+
+style "ember-base" {
+  bg[NORMAL]      = "#150d0d"
+  bg[PRELIGHT]    = "#301e1e"
+  bg[SELECTED]    = "#d54847"
+  bg[ACTIVE]      = "#221515"
+  bg[INSENSITIVE] = "#221515"
+  fg[NORMAL]      = "#e8e2e2"
+  fg[PRELIGHT]    = "#ffffff"
+  fg[SELECTED]    = "#ffffff"
+  fg[ACTIVE]      = "#e8e2e2"
+  fg[INSENSITIVE] = "#7e6767"
+  base[NORMAL]    = "#0c0707"
+  base[PRELIGHT]  = "#221515"
+  base[SELECTED]  = "#d54847"
+  base[ACTIVE]    = "#772121"
+  text[NORMAL]    = "#e8e2e2"
+  text[PRELIGHT]  = "#ffffff"
+  text[SELECTED]  = "#ffffff"
+  text[ACTIVE]    = "#e8e2e2"
+}
+class "*" style "ember-base"

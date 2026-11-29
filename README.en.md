@@ -1,0 +1,125 @@
+# 20XX rice
+
+[Русская версия](README.md) · **English**
+
+![screenshot](docs/screenshot.png)
+
+A dark-red, pixel-flavoured desktop for Arch/EndeavourOS on Openbox + LXDE:
+dynamic colours derived from your wallpaper, pixel icons, polybar, rofi, dunst,
+zsh with autosuggestions, and a SoundCloud TUI player.
+
+## What it does
+
+- **Dynamic theming** — `ember-theme` extracts a palette from the wallpaper and
+  recolours GTK, Openbox, polybar, kitty, rofi, dunst, icons and desktop labels.
+- **Wallpaper watcher** — `ember-watch` notices wallpaper changes in pcmanfm and
+  re-themes everything automatically.
+- **Wallpaper gallery** — `Super+W`, thumbnails in rofi, one click to apply.
+- **Pixel icons** — folders, drives and trash are regenerated as 8-bit SVG and
+  tinted with the current palette.
+- **polybar** — workspaces, clickable window list, cava equalizer, CPU/RAM,
+  battery, volume, network, clock.
+- **Window animations** — soft open/close and workspace transitions
+  (requires the picom animations fork, flag `--with-animations`).
+- **Cassette effect** — VHS overlay with scanlines, grain and a tracking band,
+  plus insert/eject sounds. `Super+Shift+V`.
+- **zsh** — history autosuggestions, syntax highlighting, git-aware prompt.
+- **dunst** — themed notifications.
+- **tmux** — themed status bar.
+- **MUSIC** — a terminal SoundCloud player (mpv + API), Russian and English search.
+
+## Requirements
+
+- Arch Linux or EndeavourOS
+- Openbox + LXDE (configs target `lxde-rc.xml`; lxpanel is not used)
+- GTK theme needs `Arc-Dark` (`arc-gtk-theme-eos` on EndeavourOS,
+  `arc-gtk-theme` from AUR)
+- Icons need `Qogir-Dark` (`eos-qogir-icons` on EndeavourOS)
+
+## Fonts
+
+Only **two** fonts are required, both open source (SIL OFL 1.1) and downloaded
+automatically by the installer:
+
+| Font | License | Used for |
+|---|---|---|
+| DotGothic16 | OFL-1.1 | UI, terminal, panel, window titles |
+| JetBrains Mono | OFL-1.1 | terminal fallback |
+
+Manual install (offline):
+
+```bash
+mkdir -p ~/.local/share/fonts/pixel
+# put DotGothic16-Regular.ttf and JetBrainsMono-*.ttf there
+fc-cache -f ~/.local/share/fonts
+```
+
+Nothing proprietary is bundled — see [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## Install
+
+```bash
+git clone https://github.com/tinesflori/20xx-rice ~/20xx-rice
+cd ~/20xx-rice
+./install.sh
+```
+
+Options:
+
+| Flag | Effect |
+|---|---|
+| `--with-zapret` | enable the HTTP→SOCKS bridge for zapret (127.0.0.1:987) |
+| `--set-shell` | make zsh the login shell |
+| `--with-animations` | build picom with window animations (pijulius branch) |
+| `--skip-packages` | do not touch pacman |
+
+Log out and back in when finished.
+
+## Keybindings
+
+| Keys | Action |
+|---|---|
+| `Super+Return` | terminal |
+| `Super+E` | rofi launcher |
+| `Super+W` | wallpaper gallery |
+| `Print` / `Super+Shift+S` | region screenshot |
+| `Super+Shift+W` | re-theme from current wallpaper |
+| `Super+Shift+V` | cassette effect on/off |
+| `Super+Space` | Openbox menu |
+| `Super+Q` / `Super+F` | close / maximize |
+
+## SoundCloud player
+
+```bash
+ember-music          # TUI
+ember-music кино     # search immediately
+```
+
+Controls: `/` search, `Enter` play, `Tab` switch **results/queue**,
+`a` add to queue, `A` add all results, `d` remove from queue,
+`s` save playlist, `l` load playlist, `space` pause, `n`/`p` next/prev,
+`←`/`→` seek, `+`/`-` volume, `r` reconnect, `q` quit.
+
+The queue persists between runs (`~/.config/ember/queue.json`),
+playlists live in `~/.config/ember/playlists.json`.
+
+The player talks to the SoundCloud API directly and refreshes its `client_id`
+on its own. If your ISP blocks the media CDN, use a VPN or run the installer
+with `--with-zapret`.
+
+## Wallpapers
+
+No third-party artwork is included. The installer generates a procedural
+wallpaper; drop your own images into `~/.wallpapers/` and pick them with
+`Super+W` — the palette follows automatically.
+
+## Uninstall
+
+Backups go to `~/.config-backup-<date>`. `./uninstall.sh` restores the latest
+backup and removes installed files.
+
+## License
+
+MIT for the code and configs — see [LICENSE](LICENSE).
+Fonts are OFL-1.1; system themes (Arc, Qogir) are GPL-3.0 and are not
+redistributed.

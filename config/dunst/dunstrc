@@ -1,0 +1,64 @@
+# 20XX — уведомления
+[global]
+    monitor = 0
+    follow = none
+    width = 340
+    height = (0, 300)
+    origin = top-right
+    offset = (10, 32)
+    scale = 0
+    notification_limit = 3
+    progress_bar = true
+    progress_bar_height = 6
+    progress_bar_frame_width = 1
+    progress_bar_min_width = 150
+    progress_bar_max_width = 340
+
+    font = DotGothic16 10
+    markup = full
+    format = "<b>%s</b>\n%b"
+    alignment = left
+    vertical_alignment = center
+    show_age_threshold = 60
+    ellipsize = middle
+    ignore_newline = no
+    stack_duplicates = true
+    hide_duplicate_count = false
+    show_indicators = yes
+
+    icon_position = left
+    min_icon_size = 24
+    max_icon_size = 48
+    icon_path = /usr/share/icons/Qogir-Dark/32/status:/usr/share/icons/Qogir-Dark/32/apps:/usr/share/icons/hicolor/32x32/apps
+    icon_theme = Qogir-Dark
+
+    frame_width = 2
+    frame_color = "#d54847"
+    gap_size = 6
+    separator_color = frame
+    corner_radius = 6
+
+    background = "#150e0f"
+    foreground = "#e8e2e2"
+    highlight = "#d54847"
+
+    timeout = 6
+    idle_threshold = 120
+
+[urgency_low]
+    background = "#150e0f"
+    foreground = "#b09b9e"
+    frame_color = "#3a2328"
+    timeout = 4
+
+[urgency_normal]
+    background = "#150e0f"
+    foreground = "#e8e2e2"
+    frame_color = "#d54847"
+    timeout = 6
+
+[urgency_critical]
+    background = "#150e0f"
+    foreground = "#ffd9dd"
+    frame_color = "#ff4d4d"
+    timeout = 0

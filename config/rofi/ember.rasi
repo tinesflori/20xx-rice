@@ -1,0 +1,42 @@
+/*****************************************************
+ *  20XX (dynamic) — сгенерировано автоматически
+ *****************************************************/
+* {
+    bg:      #150d0df0;
+    bg-alt:  #221515;
+    fg:      #e8e2e2;
+    fg-dim:  #b09b9b;
+    accent:  #d54847;
+    accent2: #e08484;
+    border:  #442828;
+    background-color: transparent;
+    text-color:       @fg;
+    font:             "JetBrains Mono 10";
+}
+window {
+    width: 560; padding: 0; border: 1px; border-color: @accent;
+    border-radius: 10; background-color: @bg; transparency: "real";
+}
+mainbox { padding: 10; spacing: 8; }
+inputbar {
+    padding: 10 12; spacing: 8; border: 0 0 1 0; border-color: @border;
+    background-color: @bg-alt; border-radius: 6; children: [ prompt, entry ];
+}
+prompt { text-color: @accent; padding: 0 6 0 0; }
+entry {
+    placeholder: "Найти программу…"; placeholder-color: @fg-dim; text-color: @fg;
+}
+listview { lines: 8; spacing: 4; padding: 4 0 0 0; scrollbar: false; border: 0; }
+element {
+    padding: 8 10; spacing: 10; border-radius: 6;
+    background-color: transparent; text-color: @fg;
+}
+element-icon { size: 22; }
+element selected { background-color: @accent; text-color: #ffffff; }
+element selected element-text, element-text selected { text-color: #ffffff; }
+element-text { vertical-align: 0.5; text-color: @fg; }
+mode-switcher { spacing: 4; padding: 8 0 0 0; }
+button {
+    padding: 6 12; border-radius: 6; background-color: @bg-alt; text-color: @fg-dim;
+}
+button selected { background-color: @accent; text-color: #ffffff; }

@@ -1,0 +1,12 @@
+#!/bin/bash
+# ember-shot — скриншот области: файл + буфер обмена + уведомление
+DIR="$HOME/Изображения"
+mkdir -p "$DIR"
+FILE="$DIR/shot-$(date +%Y%m%d-%H%M%S).png"
+
+if maim -s -u "$FILE" 2>/dev/null && [ -s "$FILE" ]; then
+    xclip -selection clipboard -t image/png -i "$FILE" 2>/dev/null
+    notify-send -a 20XX -i camera-photo -u low "Скриншот" "$(basename "$FILE") · в буфере"
+else
+    rm -f "$FILE"
+fi

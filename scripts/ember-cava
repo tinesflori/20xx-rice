@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""ember-cava — анимированный эквалайзер для polybar (через cava)."""
+import os
+import subprocess
+import sys
+import time
+
+CONF = os.path.expanduser("~/.config/cava/ember-raw.conf")
+BLOCKS = "▁▂▃▄▅▆▇█"
+BARS = 6
+FPS = 10
+
+CONF_TEXT = f"""[general]
+bars = {BARS}
+framerate = 30
+[output]
+method = raw
+raw_target = /dev/stdout
+data_format = ascii
+ascii_max_range = 7
+bar_delim = ;
+frame_delim = \\n
+"""
+
+
+def main():
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    with open(CONF, "w") as f:
+        f.write(CONF_TEXT)
+
+    proc = subprocess.Popen(["cava", "-p", CONF], stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True)
+    last = 0.0
+    frame = None
+    try:
+        for line in proc.stdout:
+            now = time.time()
+            if now - last < 1.0 / FPS:
+                continue
+            last = now
+            vals = [v for v in line.strip().split(";") if v.isdigit()]
+            if not vals:
+                continue
+            new = "".join(BLOCKS[min(7, int(v))] for v in vals[:BARS])
+            if new != frame:
+                print(new, flush=True)
+                frame = new
+    except KeyboardInterrupt:
+        pass
+    finally:
+        proc.terminate()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""ember-taskbar — кликабельный список окон для polybar (tail-режим, без спавна)."""
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.path.expanduser("~/.local/share/ember"))
+from xwin import X, snapshot  # noqa: E402
+
+CONF = os.path.expanduser("~/.config/polybar/colors.ini")
+MAX_LEN = 24
+MAX_WIN = 3
+
+
+def colors():
+    c = {"fg": "#e8e2e3", "bg": "#150e0f", "accent": "#cf4d60", "fgmut": "#7a6f70"}
+    try:
+        for line in open(CONF, encoding="utf-8"):
+            m = re.match(r"^\s*(\w+)\s*=\s*#?([0-9a-fA-F]{6})", line)
+            if m:
+                c[m.group(1)] = "#" + m.group(2)
+    except OSError:
+        pass
+    return c
+
+
+def esc(s):
+    return s.replace("%", "%%").replace("\n", " ")
+
+
+def build(x, c):
+    cur = x.current_desktop()
+    act = x.active()
+    wins = []
+    for wid, title, cls, desk in snapshot(x):
+        if not title.strip() or title in ("pcmanfm", "panel"):
+            continue
+        if cls.lower().startswith("polybar") or title.startswith("polybar"):
+            continue
+        if "ember-cassette" in title.lower() or "ember-cassette" in cls.lower():
+            continue
+        if desk not in (-1, 4294967295) and desk != cur:
+            continue
+        wins.append((wid, desk, title.strip()))
+    wins.sort(key=lambda w: (w[1] if w[1] >= 0 else 99, w[0]))
+
+    if not wins:
+        return "%%{F%s}Рабочий стол%%{F-}" % c["fgmut"]
+
+    parts = []
+    for wid, _desk, title in wins[:MAX_WIN]:
+        t = title if len(title) <= MAX_LEN else title[:MAX_LEN - 1] + "…"
+        t = esc(t)
+        if wid == act:
+            parts.append("%%{A1:wmctrl -ia 0x%x:}%%{B%s}%%{F%s} %s %%{F-}%%{B-}%%{A}"
+                         % (wid, c["accent"], c["bg"], t))
+        else:
+            parts.append("%%{A1:wmctrl -ia 0x%x:}%%{F%s} %s %%{F-}%%{A}"
+                         % (wid, c["fg"], t))
+    if len(wins) > MAX_WIN:
+        parts.append("%%{F%s} +%d %%{F-}" % (c["fgmut"], len(wins) - MAX_WIN))
+    return " ".join(parts)
+
+
+def main():
+    x = X()
+    c = colors()
+    last = None
+    while True:
+        try:
+            out = build(x, c)
+        except Exception:
+            out = ""
+        if out != last:
+            print(out, flush=True)
+            last = out
+        time.sleep(0.5)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=MUSIC
+GenericName=SoundCloud Player
+Comment=SoundCloud-плеер в терминале
+Exec=kitty --class=music -T "music" -e @HOME@/.local/bin/ember-music
+Icon=@HOME@/.local/share/icons/ember-music.svg
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupNotify=true

@@ -1,0 +1,13 @@
+configuration {
+  modi: "drun,run,window";
+  font: "JetBrains Mono 10";
+  show-icons: true;
+  icon-theme: "Qogir-Dark";
+  display-drun: "Запуск";
+  display-run: "Команда";
+  display-window: "Окна";
+  drun-display-format: "{name}";
+  terminal: "kitty";
+}
+
+@theme "~/.config/rofi/ember.rasi"

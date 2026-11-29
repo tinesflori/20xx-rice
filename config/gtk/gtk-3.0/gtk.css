@@ -1,0 +1,27 @@
+/* 20XX (dynamic) — сгенерировано автоматически */
+@define-color theme_bg_color            #150d0d;
+@define-color theme_fg_color            #e8e2e2;
+@define-color theme_base_color          #0c0707;
+@define-color theme_text_color          #e8e2e2;
+@define-color theme_selected_bg_color   #d54847;
+@define-color theme_selected_fg_color   #ffffff;
+@define-color theme_unfocused_bg_color  #150d0d;
+@define-color theme_unfocused_fg_color  #b09b9b;
+@define-color insensitive_bg_color      #221515;
+@define-color insensitive_fg_color      #7e6767;
+@define-color borders                   #442828;
+@define-color unfocused_borders         #301e1e;
+@define-color accent_color              #d54847;
+@define-color accent_bg_color           #d54847;
+@define-color accent_fg_color           #ffffff;
+
+selection, *:selected { background-color: #d54847; color: #ffffff; }
+
+#lxpanel { background-color: #150d0d; color: #e8e2e2; border-top: 1px solid #442828; }
+#lxpanel button { background-image: none; background-color: transparent; border: none; box-shadow: none; color: #e8e2e2; }
+#lxpanel button:hover { background-color: alpha(#d54847, 0.22); border-radius: 4px; }
+#lxpanel button:checked, #lxpanel button:active { background-color: alpha(#d54847, 0.38); border-radius: 4px; }
+#lxpanel menuitem:hover { background-color: #d54847; color: #ffffff; }
+
+menu, .menu, popover, popover.background { background-color: #150d0d; color: #e8e2e2; border: 1px solid #442828; }
+menuitem:hover, menu menuitem:hover { background-color: #d54847; color: #ffffff; }

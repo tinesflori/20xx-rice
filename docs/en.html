@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>20XX rice</title>
+<style>
+  :root { --bg:#150e0f; --fg:#e8e2e2; --dim:#b09b9e; --accent:#d54847; --accent2:#ff8b96; --line:#3a2328; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font-family: ui-monospace, "JetBrains Mono", monospace; line-height:1.6; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 48px 20px; }
+  h1 { color: var(--accent); font-size: 42px; margin: 0 0 8px; letter-spacing: 2px; }
+  .sub { color: var(--dim); margin-bottom: 16px; }
+  .lang { margin-bottom: 28px; font-size: 13px; color: var(--dim); }
+  .lang a { color: var(--accent2); text-decoration: none; }
+  h2 { color: var(--accent2); font-size: 20px; margin-top: 36px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  code, pre { background: #0f0a0b; border: 1px solid var(--line); border-radius: 6px; }
+  code { padding: 2px 6px; color: var(--accent2); }
+  pre { padding: 14px; overflow-x: auto; }
+  ul { padding-left: 20px; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--accent2); font-weight: normal; }
+  a { color: var(--accent); }
+  .badge { display:inline-block; border:1px solid var(--accent); color:var(--accent); padding:2px 10px; border-radius:20px; font-size:12px; margin-right:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>20XX rice</h1>
+  <div class="sub">dark-red pixel desktop for Arch/EndeavourOS · Openbox + LXDE</div>
+  <div class="lang">English · <a href="./index.html">Русский</a></div>
+  <div>
+    <span class="badge">dynamic colors</span>
+    <span class="badge">polybar</span>
+    <span class="badge">rofi</span>
+    <span class="badge">zsh</span>
+    <span class="badge">tmux</span>
+    <span class="badge">soundcloud tui</span>
+  </div>  <img src="screenshot.png" alt="20XX rice" style="width:100%;border:1px solid var(--line);border-radius:8px;margin:24px 0">
+
+  <h2>Install</h2>
+  <pre>git clone https://github.com/tinesflori/20xx-rice ~/20xx-rice
+cd ~/20xx-rice
+./install.sh</pre>
+  <p>Flags: <code>--with-sounds</code>, <code>--with-zapret</code>,
+     <code>--set-shell</code>, <code>--skip-packages</code>.</p>
+
+  <h2>What it does</h2>
+  <ul>
+    <li>extracts a palette from the wallpaper and recolours GTK, Openbox, polybar,
+        kitty, rofi, dunst and icons;</li>
+    <li>watches pcmanfm wallpaper changes and re-themes automatically;</li>
+    <li>generates 8-bit pixel icons tinted with the current palette;</li>
+    <li>polybar with a clickable window list, CPU/RAM, battery, volume and network;</li>
+    <li>zsh with autosuggestions and syntax highlighting;</li>
+    <li>terminal SoundCloud player (<code>ember-music</code>).</li>
+  </ul>
+
+  <h2>Fonts</h2>
+  <p>Only two fonts are needed, both open source (SIL OFL 1.1):</p>
+  <table>
+    <tr><th>Font</th><th>License</th><th>Used for</th></tr>
+    <tr><td>DotGothic16</td><td>OFL-1.1</td><td>UI, terminal, panel</td></tr>
+    <tr><td>JetBrains Mono</td><td>OFL-1.1</td><td>terminal fallback</td></tr>
+  </table>
+  <p>The installer downloads them. Nothing proprietary is bundled.</p>
+
+  <h2>Keybindings</h2>
+  <pre>Super+Return   terminal
+Super+E        launcher
+Super+W        wallpaper gallery
+Print          region screenshot
+Super+Shift+W  re-theme from wallpaper</pre>
+
+  <h2>Links</h2>
+  <p><a href="https://github.com/tinesflori/20xx-rice">github.com/tinesflori/20xx-rice</a><br>
+     <a href="https://github.com/tinesflori/20xx-rice/blob/main/README.en.md">README (English)</a><br>
+     <a href="https://github.com/tinesflori/20xx-rice/blob/main/THIRD_PARTY.md">Third-party licenses</a></p>
+</div>
+</body>
+</html>

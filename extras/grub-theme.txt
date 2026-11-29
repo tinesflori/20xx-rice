@@ -1,0 +1,28 @@
+title-text: ""
+desktop-image: "background.png"
+desktop-color: "#0b0607"
+terminal-font: "DotGothic16 Regular 16"
+
++ label {
+    top = 88%
+    left = 0
+    width = 100%
+    align = center
+    text = "UP/DOWN  выбрать      ENTER  загрузить"
+    color = "#7e676a"
+    font = "DotGothic16 Regular 16"
+}
+
++ boot_menu {
+    left = 18%
+    top = 28%
+    width = 64%
+    height = 52%
+    item_font = "DotGothic16 Regular 16"
+    selected_item_font = "DotGothic16 Regular 16"
+    item_color = "#b09b9e"
+    selected_item_color = "#ff8b96"
+    item_height = 26
+    item_spacing = 8
+    item_padding = 4
+}

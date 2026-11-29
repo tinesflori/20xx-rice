@@ -1,0 +1,19 @@
+/* 20XX (dynamic) — сгенерировано автоматически */
+@define-color theme_bg_color            #150d0d;
+@define-color theme_fg_color            #e8e2e2;
+@define-color theme_base_color          #0c0707;
+@define-color theme_text_color          #e8e2e2;
+@define-color theme_selected_bg_color   #d54847;
+@define-color theme_selected_fg_color   #ffffff;
+@define-color accent_color              #d54847;
+@define-color accent_bg_color           #d54847;
+@define-color accent_fg_color           #ffffff;
+@define-color window_bg_color           #150d0d;
+@define-color window_fg_color           #e8e2e2;
+@define-color view_bg_color             #0c0707;
+@define-color view_fg_color             #e8e2e2;
+@define-color headerbar_bg_color        #221515;
+@define-color headerbar_fg_color        #e8e2e2;
+@define-color popover_bg_color          #150d0d;
+@define-color card_bg_color             #221515;
+@define-color borders                   #442828;

@@ -1,0 +1,4 @@
+#define desk_toggled_width 7
+#define desk_toggled_height 7
+static unsigned char desk_toggled_bits[] = {
+   0x6b, 0x41, 0x41, 0x41, 0x41, 0x41, 0x6b };

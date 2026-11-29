@@ -1,0 +1,30 @@
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "source": "@HOME@/.wallpapers/ember.png",
+    "type": "auto",
+    "width": 26,
+    "height": 14,
+    "padding": { "top": 1, "left": 1, "right": 2 }
+  },
+  "display": {
+    "separator": "  ",
+    "color": { "keys": "red" }
+  },
+  "modules": [
+    "title",
+    "separator",
+    { "type": "os", "key": "система" },
+    { "type": "kernel", "key": "ядро" },
+    { "type": "uptime", "key": "uptime" },
+    { "type": "shell", "key": "шелл" },
+    "separator",
+    { "type": "cpu", "key": "cpu" },
+    { "type": "gpu", "key": "gpu" },
+    { "type": "memory", "key": "память" },
+    { "type": "disk", "key": "диск", "folders": "/" },
+    { "type": "battery", "key": "батарея" },
+    "break",
+    "colors"
+  ]
+}

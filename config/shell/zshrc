@@ -1,0 +1,88 @@
+# ─────────────────────────────
+#  ~/.zshrc — 20XX
+# ─────────────────────────────
+
+# ───────── история ─────────
+HISTFILE=~/.zsh_history
+HISTSIZE=20000
+SAVEHIST=50000
+setopt HIST_IGNORE_DUPS HIST_IGNORE_SPACE SHARE_HISTORY INC_APPEND_HISTORY
+
+# ───────── алиасы ─────────
+alias ls='ls --color=auto --group-directories-first --human-readable'
+alias ll='ls -lah'
+alias la='ls -A'
+alias l='ls -CF'
+alias grep='grep --color=auto'
+alias df='df -h'
+alias free='free -h'
+alias ..='cd ..'
+alias ...='cd ../..'
+alias music='ember-music'
+
+# ───────── палитра ─────────
+export LS_COLORS='di=38;5;167:ln=38;5;174:so=38;5;174:pi=38;5;174:ex=38;5;108:bd=38;5;108:cd=38;5;108:su=38;5;203:sg=38;5;203:tw=38;5;108:ow=38;5;108:or=38;5;203:mi=38;5;203:*.tar=38;5;174:*.gz=38;5;174:*.xz=38;5;174:*.zip=38;5;174:*.7z=38;5;174:*.jpg=38;5;110:*.jpeg=38;5;110:*.png=38;5;110:*.gif=38;5;110:*.svg=38;5;110:*.mp3=38;5;176:*.flac=38;5;176:*.ogg=38;5;176:*.mp4=38;5;176:*.mkv=38;5;176:*.pdf=38;5;203:*.md=38;5;253:*.txt=38;5;253:*.conf=38;5;244:*.sh=38;5;108'
+
+# ───────── автодополнение ─────────
+autoload -Uz compinit && compinit -C
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=*'
+zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
+zstyle ':completion:*' group-name ''
+zstyle ':completion:*:descriptions' format '%F{167}── %d ──%f'
+setopt AUTO_CD AUTO_PUSHD PUSHD_IGNORE_DUPS
+
+# ───────── плагины ─────────
+source /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
+ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=244'
+ZSH_AUTOSUGGEST_STRATEGY=(history completion)
+bindkey '^ ' autosuggest-accept
+
+source /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+ZSH_HIGHLIGHT_STYLES[command]='fg=#d54847,bold'
+ZSH_HIGHLIGHT_STYLES[alias]='fg=#e0a35a'
+ZSH_HIGHLIGHT_STYLES[builtin]='fg=#7d9a6e'
+ZSH_HIGHLIGHT_STYLES[path]='fg=#9aaecc'
+ZSH_HIGHLIGHT_STYLES[unknown-token]='fg=#ff4d4d,bold'
+ZSH_HIGHLIGHT_STYLES[comment]='fg=#7e676a'
+ZSH_HIGHLIGHT_STYLES[single-quoted-argument]='fg=#d7a05e'
+ZSH_HIGHLIGHT_STYLES[double-quoted-argument]='fg=#d7a05e'
+
+# ───────── промпт ─────────
+__ember_precmd() {
+    local ec=$?
+    local t=$(date +%H:%M)
+    local d
+    if [[ "$PWD" == "$HOME" ]]; then
+        d="~"
+    elif [[ "$PWD" == "$HOME/"* ]]; then
+        d="~${PWD#$HOME}"
+    else
+        d="$PWD"
+    fi
+    local gh=""
+    local br=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+    if [[ -n "$br" ]]; then
+        local dirty=""
+        [[ -n "$(git status --porcelain 2>/dev/null)" ]] && dirty="*"
+        gh="%F{244}─%F{174}${br}${dirty}%f"
+    fi
+    local mark="%F{167}»%f"
+    local err=""
+    if (( ec != 0 )); then
+        mark="%F{203}»%f"
+        err="%F{203}[${ec}]%f "
+    fi
+    PROMPT="%F{244}┌─%F{167}[${t}]%F{244}─%F{253}[${d}]${gh}
+${err}%F{244}└─${mark} "
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd __ember_precmd
+
+# ───────── приветствие ─────────
+fastfetch 2>/dev/null
+
+printf ' \e[38;5;167m▓\e[0m \e[38;5;244m%s\e[0m\n' "$(date '+%a %d %b %H:%M')"
+
+# ───────── opencode ─────────
+export PATH=@HOME@/.opencode/bin:$PATH

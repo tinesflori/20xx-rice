@@ -1,0 +1,710 @@
+#!/usr/bin/env python3
+"""
+ember-theme — перекрашивает всю систему под цвета обоев.
+
+Использование:
+    ember-theme                  # взять текущие обои из pcmanfm и перекрасить всё
+    ember-theme path/to/wall.png # задать новые обои и перекрасить
+    ember-theme --keep-wallpaper path/to/wall.png   # только перекраска (без смены обоев)
+"""
+import os
+import re
+import sys
+import json
+import colorsys
+import subprocess
+import time
+import argparse
+import warnings
+from string import Template
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+HOME = os.path.expanduser("~")
+CFG = f"{HOME}/.config/ember"
+STATE = f"{CFG}/state.json"
+PCMANFM_CONF = f"{HOME}/.config/pcmanfm/LXDE/desktop-items-0.conf"
+WALL_DIR = f"{HOME}/.wallpapers"
+
+DISPLAY_ENV = dict(os.environ, DISPLAY=os.environ.get("DISPLAY", ":0"))
+
+
+# ─────────────────────────── цвет ───────────────────────────
+def hsl(h, s, l):
+    r, g, b = colorsys.hls_to_rgb(h % 1.0, max(0.0, min(1.0, l)),
+                                  max(0.0, min(1.0, s)))
+    return "#{:02x}{:02x}{:02x}".format(int(r * 255), int(g * 255), int(b * 255))
+
+
+def extract_palette(image_path):
+    from PIL import Image
+
+    im = Image.open(image_path).convert("RGB")
+    im.thumbnail((160, 160))
+
+    buckets = {}
+    for r, g, b in im.getdata():
+        h, l, s = colorsys.rgb_to_hls(r / 255.0, g / 255.0, b / 255.0)
+        if s < 0.18 or l < 0.10 or l > 0.92:
+            continue
+        w = (s ** 2) * (1.0 - abs(l - 0.5) * 1.1) + 1e-6
+        a = buckets.setdefault(int(h * 36) % 36, [0.0, 0.0, 0.0])
+        a[0] += w
+        a[1] += h * w
+        a[2] += s * w
+
+    if buckets:
+        k = max(buckets, key=lambda x: buckets[x][0])
+        w, hs, ss = buckets[k]
+        hue, sat, conf = hs / w, ss / w, w
+    else:
+        hue, sat, conf = 0.97, 0.55, 0.0
+
+    # серые/тусклые обои -> фирменный тёплый акцент
+    if sat < 0.22 or conf < 0.4:
+        hue, sat = 0.97, 0.55
+
+    sat = max(0.58, min(0.85, sat))
+    bg_s = max(0.10, min(0.30, sat * 0.35))
+
+    return {
+        "hue": hue,
+        "accent": hsl(hue, sat, 0.56),
+        "accent2": hsl(hue, min(1.0, sat * 0.95), 0.70),
+        "accent_dark": hsl(hue, min(1.0, sat * 0.9), 0.30),
+        "bg0": hsl(hue, bg_s, 0.040),
+        "bg1": hsl(hue, bg_s, 0.070),
+        "bg2": hsl(hue, bg_s, 0.110),
+        "bg3": hsl(hue, bg_s, 0.155),
+        "border": hsl(hue, bg_s * 1.15, 0.215),
+        "fg": hsl(hue, 0.10, 0.90),
+        "fgdim": hsl(hue, 0.12, 0.65),
+        "fgmut": hsl(hue, 0.10, 0.45),
+        "warn": hsl(0.095, 0.55, 0.62),
+        "link": hsl(hue, max(0.25, sat * 0.5), 0.68),
+    }
+
+
+# ─────────────────────── генерация файлов ───────────────────────
+OPBOX = Template("""\
+! 20XX (dynamic) — сгенерировано автоматически
+
+border.width: 2
+padding.width: 3
+padding.height: 4
+window.handle.width: 6
+window.client.padding.width: 0
+window.client.padding.height: 0
+menu.overlap: 0
+*.text.justify: center
+
+window.active.title.bg: raised gradient vertical
+window.active.title.bg.color: $bg3
+window.active.title.bg.colorTo: $bg1
+window.active.title.bg.border.color: $fgdim
+window.active.title.separator.color: $accent
+window.active.label.text.color: $fg
+window.active.border.color: $border
+window.active.client.color: $bg1
+window.active.grip.bg: raised gradient vertical
+window.active.grip.bg.color: $bg3
+window.active.grip.bg.colorTo: $bg1
+window.active.grip.bg.border.color: $border
+
+window.active.button.unpressed.bg: raised gradient vertical
+window.active.button.unpressed.bg.color: $bg3
+window.active.button.unpressed.bg.colorTo: $bg1
+window.active.button.unpressed.bg.border.color: $fgdim
+window.active.button.unpressed.image.color: $fg
+window.active.button.hover.bg: raised gradient vertical
+window.active.button.hover.bg.color: $accent2
+window.active.button.hover.bg.colorTo: $accent
+window.active.button.hover.bg.border.color: $fg
+window.active.button.hover.image.color: #ffffff
+window.active.button.pressed.bg: sunken gradient vertical
+window.active.button.pressed.bg.color: $bg1
+window.active.button.pressed.bg.colorTo: $bg3
+window.active.button.pressed.bg.border.color: $border
+window.active.button.pressed.image.color: $accent2
+window.active.button.disabled.bg: flat solid
+window.active.button.disabled.bg.color: $bg2
+window.active.button.disabled.image.color: $fgmut
+
+window.inactive.title.bg: raised gradient vertical
+window.inactive.title.bg.color: $bg2
+window.inactive.title.bg.colorTo: $bg1
+window.inactive.title.bg.border.color: $border
+window.inactive.title.separator.color: $border
+window.inactive.label.text.color: $fgmut
+window.inactive.border.color: $bg3
+window.inactive.client.color: $bg1
+window.inactive.grip.bg: flat solid
+window.inactive.grip.bg.color: $bg1
+
+window.inactive.button.unpressed.bg: raised gradient vertical
+window.inactive.button.unpressed.bg.color: $bg2
+window.inactive.button.unpressed.bg.colorTo: $bg1
+window.inactive.button.unpressed.bg.border.color: $border
+window.inactive.button.unpressed.image.color: $fgmut
+window.inactive.button.hover.bg: raised gradient vertical
+window.inactive.button.hover.bg.color: $bg3
+window.inactive.button.hover.bg.colorTo: $bg2
+window.inactive.button.hover.bg.border.color: $fgdim
+window.inactive.button.hover.image.color: $fgdim
+window.inactive.button.pressed.bg: sunken gradient vertical
+window.inactive.button.pressed.bg.color: $bg1
+window.inactive.button.pressed.bg.colorTo: $bg2
+window.inactive.button.pressed.bg.border.color: $border
+window.inactive.button.disabled.bg: flat solid
+window.inactive.button.disabled.bg.color: $bg1
+window.inactive.button.disabled.image.color: $border
+
+menu.border.color: $border
+menu.border.width: 2
+menu.title.bg: raised gradient vertical
+menu.title.bg.color: $bg3
+menu.title.bg.colorTo: $bg1
+menu.title.bg.border.color: $fgdim
+menu.title.text.color: $accent2
+menu.items.bg: flat solid
+menu.items.bg.color: $bg2
+menu.items.text.color: $fg
+menu.items.active.bg: flat solid
+menu.items.active.bg.color: $accent
+menu.items.active.text.color: #ffffff
+menu.separator.color: $border
+menu.separator.width: 1
+menu.separator.padding.width: 6
+menu.separator.padding.height: 3
+menu.items.disabled.text.color: $fgmut
+
+osd.border.color: $border
+osd.border.width: 2
+osd.bg: raised gradient vertical
+osd.bg.color: $bg3
+osd.bg.colorTo: $bg1
+osd.bg.border.color: $fgdim
+osd.label.text.color: $fg
+""")
+
+GTK_OVERRIDE = Template("""\
+/* 20XX (dynamic) — сгенерировано автоматически */
+@define-color theme_bg_color            $bg1;
+@define-color theme_fg_color            $fg;
+@define-color theme_base_color          $bg0;
+@define-color theme_text_color          $fg;
+@define-color theme_selected_bg_color   $accent;
+@define-color theme_selected_fg_color   #ffffff;
+@define-color theme_unfocused_bg_color  $bg1;
+@define-color theme_unfocused_fg_color  $fgdim;
+@define-color insensitive_bg_color      $bg2;
+@define-color insensitive_fg_color      $fgmut;
+@define-color borders                   $border;
+@define-color unfocused_borders         $bg3;
+@define-color accent_color              $accent;
+@define-color accent_bg_color           $accent;
+@define-color accent_fg_color           #ffffff;
+
+selection, *:selected { background-color: $accent; color: #ffffff; }
+
+#lxpanel { background-color: $bg1; color: $fg; border-top: 1px solid $border; }
+#lxpanel button { background-image: none; background-color: transparent; border: none; box-shadow: none; color: $fg; }
+#lxpanel button:hover { background-color: alpha($accent, 0.22); border-radius: 4px; }
+#lxpanel button:checked, #lxpanel button:active { background-color: alpha($accent, 0.38); border-radius: 4px; }
+#lxpanel menuitem:hover { background-color: $accent; color: #ffffff; }
+
+menu, .menu, popover, popover.background { background-color: $bg1; color: $fg; border: 1px solid $border; }
+menuitem:hover, menu menuitem:hover { background-color: $accent; color: #ffffff; }
+""")
+
+GTK4_OVERRIDE = Template("""\
+/* 20XX (dynamic) — сгенерировано автоматически */
+@define-color theme_bg_color            $bg1;
+@define-color theme_fg_color            $fg;
+@define-color theme_base_color          $bg0;
+@define-color theme_text_color          $fg;
+@define-color theme_selected_bg_color   $accent;
+@define-color theme_selected_fg_color   #ffffff;
+@define-color accent_color              $accent;
+@define-color accent_bg_color           $accent;
+@define-color accent_fg_color           #ffffff;
+@define-color window_bg_color           $bg1;
+@define-color window_fg_color           $fg;
+@define-color view_bg_color             $bg0;
+@define-color view_fg_color             $fg;
+@define-color headerbar_bg_color        $bg2;
+@define-color headerbar_fg_color        $fg;
+@define-color popover_bg_color          $bg1;
+@define-color card_bg_color             $bg2;
+@define-color borders                   $border;
+""")
+
+GTK2 = Template("""\
+# 20XX (dynamic) — сгенерировано автоматически
+gtk-theme-name = "Ember-GTK"
+gtk-icon-theme-name = "Qogir-Dark"
+gtk-font-name = "JetBrains Mono 9"
+gtk-cursor-theme-name = "Adwaita"
+gtk-cursor-theme-size = 20
+gtk-toolbar-style = GTK_TOOLBAR_ICONS
+
+style "ember-base" {
+  bg[NORMAL]      = "$bg1"
+  bg[PRELIGHT]    = "$bg3"
+  bg[SELECTED]    = "$accent"
+  bg[ACTIVE]      = "$bg2"
+  bg[INSENSITIVE] = "$bg2"
+  fg[NORMAL]      = "$fg"
+  fg[PRELIGHT]    = "#ffffff"
+  fg[SELECTED]    = "#ffffff"
+  fg[ACTIVE]      = "$fg"
+  fg[INSENSITIVE] = "$fgmut"
+  base[NORMAL]    = "$bg0"
+  base[PRELIGHT]  = "$bg2"
+  base[SELECTED]  = "$accent"
+  base[ACTIVE]    = "$accent_dark"
+  text[NORMAL]    = "$fg"
+  text[PRELIGHT]  = "#ffffff"
+  text[SELECTED]  = "#ffffff"
+  text[ACTIVE]    = "$fg"
+}
+class "*" style "ember-base"
+""")
+
+KITTY = Template("""\
+# 20XX (dynamic) — сгенерировано автоматически
+foreground             $fg
+background             $bg0
+selection_foreground   #ffffff
+selection_background   $accent_dark
+
+cursor                 $accent2
+cursor_text_color      $bg0
+
+color0   $bg3
+color8   $fgmut
+color1   $ansi_red
+color9   $ansi_red_hi
+color2   $ansi_green
+color10  $ansi_green_hi
+color3   $ansi_yellow
+color11  $ansi_yellow_hi
+color4   $ansi_blue
+color12  $ansi_blue_hi
+color5   $ansi_magenta
+color13  $ansi_magenta_hi
+color6   $ansi_cyan
+color14  $ansi_cyan_hi
+color7   $fg
+color15  $fg_light
+""")
+
+ROFI = Template("""\
+/*****************************************************
+ *  20XX (dynamic) — сгенерировано автоматически
+ *****************************************************/
+* {
+    bg:      $bg1f0;
+    bg-alt:  $bg2;
+    fg:      $fg;
+    fg-dim:  $fgdim;
+    accent:  $accent;
+    accent2: $accent2;
+    border:  $border;
+    background-color: transparent;
+    text-color:       @fg;
+    font:             "JetBrains Mono 10";
+}
+window {
+    width: 560; padding: 0; border: 1px; border-color: @accent;
+    border-radius: 10; background-color: @bg; transparency: "real";
+}
+mainbox { padding: 10; spacing: 8; }
+inputbar {
+    padding: 10 12; spacing: 8; border: 0 0 1 0; border-color: @border;
+    background-color: @bg-alt; border-radius: 6; children: [ prompt, entry ];
+}
+prompt { text-color: @accent; padding: 0 6 0 0; }
+entry {
+    placeholder: "Найти программу…"; placeholder-color: @fg-dim; text-color: @fg;
+}
+listview { lines: 8; spacing: 4; padding: 4 0 0 0; scrollbar: false; border: 0; }
+element {
+    padding: 8 10; spacing: 10; border-radius: 6;
+    background-color: transparent; text-color: @fg;
+}
+element-icon { size: 22; }
+element selected { background-color: @accent; text-color: #ffffff; }
+element selected element-text, element-text selected { text-color: #ffffff; }
+element-text { vertical-align: 0.5; text-color: @fg; }
+mode-switcher { spacing: 4; padding: 8 0 0 0; }
+button {
+    padding: 6 12; border-radius: 6; background-color: @bg-alt; text-color: @fg-dim;
+}
+button selected { background-color: @accent; text-color: #ffffff; }
+""")
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def ensure_base_css():
+    """Извлекает базовый CSS Arc, если его ещё нет (нужно для свежей установки)."""
+    for base, name in [("gtk-3.0", "base-gtk3.css"), ("gtk-4.0", "base-gtk4.css")]:
+        dst = f"{CFG}/{name}"
+        if os.path.exists(dst):
+            continue
+        try:
+            from gi.repository import Gio
+            r = Gio.Resource.load(f"/usr/share/themes/Arc-Dark/{base}/gtk.gresource")
+            b = r.lookup_data("/org/gnome/arc-theme/gtk-main-dark.css",
+                              Gio.ResourceLookupFlags.NONE)
+            os.makedirs(CFG, exist_ok=True)
+            with open(dst, "wb") as f:
+                f.write(b.get_data())
+        except Exception:
+            pass
+
+
+def apply_gtk_theme(p, root):
+    """Перекрашивает базовый CSS Arc под палитру и пишет в 20XX-GTK."""
+    ensure_base_css()
+    mapping = {
+        "#5294e2": p["accent"],
+        "#2b2e39": p["bg0"],
+        "#2f343f": p["bg1"],
+        "#353945": hsl(p["hue"], 0.12, 0.085),
+        "#383c4a": p["bg2"],
+        "#3c4150": hsl(p["hue"], 0.13, 0.130),
+        "#404552": p["bg3"],
+        "#444a58": hsl(p["hue"], 0.15, 0.180),
+        "#505666": hsl(p["hue"], 0.18, 0.240),
+        "#5d626e": p["fgmut"],
+        "#d3dae3": p["fg"],
+        "#bac3cf": p["fgdim"],
+        "#a9caf1": p["accent2"],
+        "#4dadd4": p["link"],
+        "#2e96c0": hsl(p["hue"], 0.35, 0.50),
+        "#76c0de": hsl(p["hue"], 0.40, 0.72),
+        "#f08437": p["warn"],
+        "#e7e8eb": hsl(p["hue"], 0.06, 0.96),
+    }
+    pattern = re.compile("|".join(re.escape(k) for k in mapping), re.I)
+    for base, name in [("gtk-3.0", "base-gtk3.css"), ("gtk-4.0", "base-gtk4.css")]:
+        src = f"{CFG}/{name}"
+        if not os.path.exists(src):
+            continue
+        css = open(src, encoding="utf-8", errors="ignore").read()
+        css = pattern.sub(lambda m: mapping[m.group(0).lower()], css)
+        write(f"{root}/gtk-4.0/ember.css" if base == "gtk-4.0"
+              else f"{root}/gtk-3.0/ember.css", css)
+
+
+PIXEL_ICONS = {
+    "folder": Template("""<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+<rect x="1" y="4" width="6" height="2" fill="$ad"/>
+<rect x="2" y="4" width="5" height="1" fill="$a"/>
+<rect x="1" y="5" width="14" height="10" fill="$ad"/>
+<rect x="2" y="6" width="12" height="8" fill="$a"/>
+<rect x="2" y="6" width="12" height="1" fill="$a2"/>
+<rect x="2" y="13" width="12" height="1" fill="$ad"/>
+</svg>
+"""),
+    "trash": Template("""<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+<rect x="5" y="1" width="6" height="2" fill="$ad"/>
+<rect x="6" y="2" width="4" height="1" fill="$a"/>
+<rect x="3" y="3" width="10" height="2" fill="$ad"/>
+<rect x="4" y="4" width="8" height="1" fill="$a2"/>
+<rect x="3" y="5" width="10" height="10" fill="$ad"/>
+<rect x="4" y="6" width="8" height="8" fill="$a"/>
+<rect x="6" y="7" width="1" height="6" fill="$ad"/>
+<rect x="9" y="7" width="1" height="6" fill="$ad"/>
+</svg>
+"""),
+    "home": Template("""<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+<rect x="7" y="1" width="2" height="1" fill="$ad"/>
+<rect x="6" y="2" width="4" height="1" fill="$ad"/>
+<rect x="5" y="3" width="6" height="1" fill="$ad"/>
+<rect x="4" y="4" width="8" height="1" fill="$ad"/>
+<rect x="3" y="5" width="10" height="1" fill="$ad"/>
+<rect x="4" y="5" width="8" height="1" fill="$a2"/>
+<rect x="3" y="6" width="10" height="9" fill="$ad"/>
+<rect x="4" y="6" width="8" height="8" fill="$a"/>
+<rect x="7" y="10" width="2" height="4" fill="$ad"/>
+</svg>
+"""),
+    "drive": Template("""<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+<rect x="1" y="4" width="14" height="8" fill="$ad"/>
+<rect x="2" y="5" width="12" height="6" fill="$a"/>
+<rect x="2" y="5" width="12" height="1" fill="$a2"/>
+<rect x="10" y="8" width="3" height="1" fill="$ad"/>
+</svg>
+"""),
+}
+
+
+def icons_mode():
+    try:
+        return open(f"{CFG}/icons-mode", encoding="utf-8").read().strip() or "pixel"
+    except OSError:
+        return "pixel"
+
+
+def pixel_kind(name):
+    n = name.lower()
+    if n.startswith("user-trash"):
+        return "trash"
+    if n.startswith("user-home") or n.startswith("user-desktop") \
+            or n in ("gnome-folder.svg", "stock_folder.svg"):
+        return "home"
+    if n.startswith("drive-"):
+        return "drive"
+    return "folder"
+
+
+def apply_icons_pixel(p):
+    src_root = "/usr/share/icons/Qogir-Dark"
+    dst_root = f"{HOME}/.icons/Qogir-Dark"
+    if not os.path.isdir(dst_root):
+        subprocess.run([sys.executable, f"{HOME}/.local/share/ember/build-icons.py"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    colors = {"a": p["accent"], "a2": p["accent2"], "ad": p["accent_dark"]}
+    name_re = re.compile(
+        r"^(folder.*|user-home.*|user-desktop.*|user-trash.*|drive-.*"
+        r"|system-file-manager.*|file-manager.*|user-file-manager.*"
+        r"|gnome-folder|stock_folder)\.svg$", re.I)
+    n = 0
+    for size in os.listdir(src_root):
+        dst_size = os.path.join(dst_root, size)
+        if os.path.islink(dst_size) or not os.path.isdir(dst_size):
+            continue
+        for sub in ("places", "apps"):
+            sdir = os.path.join(src_root, size, sub)
+            if not os.path.isdir(sdir):
+                continue
+            for fn in os.listdir(sdir):
+                if not name_re.match(fn):
+                    continue
+                ddir = os.path.join(dst_size, sub)
+                if os.path.islink(ddir):
+                    continue
+                os.makedirs(ddir, exist_ok=True)
+                svg = PIXEL_ICONS[pixel_kind(fn)].substitute(colors)
+                with open(os.path.join(ddir, fn), "w", encoding="utf-8") as f:
+                    f.write(svg)
+                n += 1
+    return n
+
+
+def apply_icons(p):
+    """Иконки: пиксельные или перекрашенные — по режиму."""
+    if icons_mode() == "pixel":
+        return apply_icons_pixel(p)
+    src_root = "/usr/share/icons/Qogir-Dark"
+    dst_root = f"{HOME}/.icons/Qogir-Dark"
+    if not os.path.isdir(dst_root):
+        subprocess.run([sys.executable, f"{HOME}/.local/share/ember/build-icons.py"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    imap = {
+        "#6ba4e7": p["accent"],
+        "#5294e2": p["accent2"],
+        "#003579": p["accent_dark"],
+        "#d3dae3": p["fg"],
+        "#5d656b": p["fgmut"],
+        "#636a78": hsl(p["hue"], 0.12, 0.30),
+        "#999ea7": p["fgdim"],
+    }
+    pat = re.compile("|".join(re.escape(k) for k in imap), re.I)
+    name_re = re.compile(
+        r"^(folder.*|user-home.*|user-desktop.*|user-trash.*|drive-.*"
+        r"|system-file-manager.*|file-manager.*|user-file-manager.*)\.svg$", re.I)
+    n = 0
+    for size in os.listdir(src_root):
+        if os.path.islink(os.path.join(dst_root, size)):
+            continue
+        for sub in ("places", "apps"):
+            sdir = os.path.join(src_root, size, sub)
+            if not os.path.isdir(sdir):
+                continue
+            for fn in os.listdir(sdir):
+                if not name_re.match(fn):
+                    continue
+                try:
+                    text = open(os.path.join(sdir, fn), encoding="utf-8",
+                                errors="ignore").read()
+                except OSError:
+                    continue
+                out = pat.sub(lambda m: imap[m.group(0).lower()], text)
+                ddir = os.path.join(dst_root, size, sub)
+                if os.path.islink(ddir):
+                    continue
+                os.makedirs(ddir, exist_ok=True)
+                with open(os.path.join(ddir, fn), "w", encoding="utf-8") as f:
+                    f.write(out)
+                n += 1
+    return n
+
+
+def make_panel_bg(p):
+    from PIL import Image, ImageDraw
+    ph = 28
+    img = Image.new("RGB", (8, ph))
+    d = ImageDraw.Draw(img)
+    rgb = lambda hx: tuple(int(hx[i:i + 2], 16) for i in (1, 3, 5))
+    d.line([(0, 0), (8, 0)], fill=rgb(p["accent"]))
+    d.line([(0, 1), (8, 1)], fill=rgb(p["accent_dark"]))
+    top, bot = rgb(p["bg1"]), rgb(p["bg0"])
+    for y in range(2, ph):
+        t = (y - 2) / (ph - 3)
+        d.line([(0, y), (8, y)],
+               fill=tuple(int(top[i] + (bot[i] - top[i]) * t) for i in range(3)))
+    os.makedirs(WALL_DIR, exist_ok=True)
+    img.save(f"{WALL_DIR}/panel_bg.png")
+
+
+POLYBAR_COLORS = Template("""\
+[color]
+bg = $bg0
+bg-alt = $bg2
+fg = $fg
+fgdim = $fgdim
+fgmut = $fgmut
+accent = $accent
+accent2 = $accent2
+border = $border
+""")
+
+
+def write_polybar_colors(p):
+    path = f"{HOME}/.config/polybar/colors.ini"
+    if os.path.isdir(os.path.dirname(path)):
+        write(path, POLYBAR_COLORS.substitute(p))
+
+
+def update_panel_conf(p):
+    path = f"{HOME}/.config/lxpanel/LXDE/panels/panel"
+    if not os.path.exists(path):
+        return
+    s = open(path, encoding="utf-8").read()
+    s = re.sub(r"tintcolor=#[0-9a-fA-F]{6}", f"tintcolor={p['bg1']}", s)
+    s = re.sub(r"fontcolor=#[0-9a-fA-F]{6}", f"fontcolor={p['fg']}", s)
+    s = re.sub(r"backgroundfile=.*", f"backgroundfile={WALL_DIR}/panel_bg.png", s)
+    open(path, "w", encoding="utf-8").write(s)
+
+
+def current_wallpaper():
+    try:
+        for line in open(PCMANFM_CONF, encoding="utf-8"):
+            if line.startswith("wallpaper="):
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def reload_ui(restart_panel=True):
+    subprocess.run(["openbox", "--reconfigure"], env=DISPLAY_ENV,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # перезапуск pcmanfm — чтобы обновились иконки рабочего стола
+    subprocess.run(["pkill", "-x", "pcmanfm"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.5)
+    subprocess.Popen(["pcmanfm", "--desktop", "--profile", "LXDE"],
+                     env=DISPLAY_ENV, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    use_polybar = subprocess.run(["pgrep", "-x", "polybar"],
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL).returncode == 0
+    if use_polybar:
+        subprocess.run(["pkill", "-x", "polybar"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.4)
+        subprocess.Popen(["polybar", "ember"], env=DISPLAY_ENV,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        time.sleep(0.4)
+    elif restart_panel:
+        subprocess.run(["pkill", "-x", "lxpanel"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.7)
+        subprocess.Popen(["lxpanel", "--profile", "LXDE"], env=DISPLAY_ENV,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        time.sleep(0.7)
+    subprocess.run(["pcmanfm", "--reconfigure"], env=DISPLAY_ENV,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("wallpaper", nargs="?")
+    ap.add_argument("--keep-wallpaper", action="store_true")
+    ap.add_argument("--quiet", action="store_true")
+    args = ap.parse_args()
+
+    wall = args.wallpaper or current_wallpaper()
+    if not wall or not os.path.isfile(wall):
+        print("ember-theme: обои не найдены", file=sys.stderr)
+        return 1
+
+    p = extract_palette(wall)
+    p["bg1f0"] = p["bg1"] + "f0"
+    # ANSI — семантические цвета, только фон/текст следуют палитре
+    p["ansi_red"] = hsl(0.995, 0.60, 0.58)
+    p["ansi_red_hi"] = hsl(0.995, 0.75, 0.70)
+    p["ansi_green"] = hsl(0.32, 0.45, 0.56)
+    p["ansi_green_hi"] = hsl(0.32, 0.55, 0.70)
+    p["ansi_yellow"] = hsl(0.11, 0.55, 0.60)
+    p["ansi_yellow_hi"] = hsl(0.11, 0.65, 0.72)
+    p["ansi_blue"] = hsl(0.58, 0.45, 0.58)
+    p["ansi_blue_hi"] = hsl(0.58, 0.55, 0.72)
+    p["ansi_magenta"] = hsl(0.84, 0.42, 0.62)
+    p["ansi_magenta_hi"] = hsl(0.84, 0.52, 0.74)
+    p["ansi_cyan"] = hsl(0.50, 0.38, 0.56)
+    p["ansi_cyan_hi"] = hsl(0.50, 0.48, 0.70)
+    p["fg_light"] = hsl(p["hue"], 0.08, 0.96)
+
+    # ---- генерируем конфиги ----
+    write(f"{HOME}/.themes/20XX/openbox-3/themerc", OPBOX.substitute(p))
+    apply_gtk_theme(p, f"{HOME}/.themes/20XX-GTK")
+    write(f"{HOME}/.config/gtk-3.0/gtk.css", GTK_OVERRIDE.substitute(p))
+    write(f"{HOME}/.config/gtk-4.0/gtk.css", GTK4_OVERRIDE.substitute(p))
+    write(f"{HOME}/.gtkrc-2.0", GTK2.substitute(p))
+    write(f"{HOME}/.config/kitty/ember-colors.conf", KITTY.substitute(p))
+    write(f"{HOME}/.config/rofi/ember.rasi", ROFI.substitute(p))
+    make_panel_bg(p)
+    update_panel_conf(p)
+    write_polybar_colors(p)
+    icons = apply_icons(p)
+
+    # ---- обои ----
+    if not args.keep_wallpaper:
+        subprocess.run(["pcmanfm", f"--set-wallpaper={wall}", "--wallpaper-mode=crop"],
+                       env=DISPLAY_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # цвет подписей на рабочем столе
+    try:
+        s = open(PCMANFM_CONF, encoding="utf-8").read()
+        s = re.sub(r"^desktop_fg=.*$", f"desktop_fg={p['fg']}", s, flags=re.M)
+        open(PCMANFM_CONF, "w", encoding="utf-8").write(s)
+    except OSError:
+        pass
+
+    json.dump({"wallpaper": wall, "palette": p}, open(STATE, "w"))
+
+    reload_ui()
+
+    if not args.quiet:
+        print(f"20XX: {wall}")
+        print("  " + "  ".join(f"{k}={v}" for k, v in
+                               [("accent", p["accent"]), ("bg", p["bg1"]),
+                                ("fg", p["fg"])]))
+        print(f"  иконок перекрашено: {icons}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

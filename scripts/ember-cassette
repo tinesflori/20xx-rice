@@ -1,0 +1,47 @@
+#!/bin/bash
+# ember-cassette — включить/выключить VHS-эффект
+play_sound() {
+    [ -f "$1" ] && (paplay "$1" >/dev/null 2>&1 &)
+}
+
+SND_IN="$HOME/.local/share/ember/sounds/cassette-in.wav"
+SND_OUT="$HOME/.local/share/ember/sounds/cassette-out.wav"
+PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/ember-cassette.pid"
+
+case "${1:-toggle}" in
+    on)
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+            echo "уже включено"; exit 0
+        fi
+        play_sound "$SND_IN"
+        sleep 0.18
+        nohup "$HOME/.local/bin/ember-cassette.py" >/dev/null 2>&1 &
+        echo $! > "$PIDFILE"
+        echo "эффект кассеты включён"
+        ;;
+    off)
+        if [ -f "$PIDFILE" ]; then
+            kill "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+            rm -f "$PIDFILE"
+        fi
+        for d in /proc/[0-9]*; do
+            [ -r "$d/cmdline" ] || continue
+            cmd=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)
+            case "$cmd" in
+                *ember-cassette.py*) kill "${d#/proc/}" 2>/dev/null ;;
+            esac
+        done
+        play_sound "$SND_OUT"
+        echo "эффект кассеты выключен"
+        ;;
+    toggle)
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+            exec "$0" off
+        else
+            exec "$0" on
+        fi
+        ;;
+    *)
+        echo "usage: ember-cassette {on|off|toggle}"
+        ;;
+esac

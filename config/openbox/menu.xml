@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_menu xmlns="http://openbox.org/3.4/menu">
+
+<menu id="root-menu" label="Меню">
+  <item label="Терминал">
+    <action name="Execute"><command>kitty</command></action>
+  </item>
+  <item label="Файлы">
+    <action name="Execute"><command>pcmanfm</command></action>
+  </item>
+  <item label="Firefox">
+    <action name="Execute"><command>firefox</command></action>
+  </item>
+  <item label="Запуск программ…">
+    <action name="Execute"><command>rofi -show drun</command></action>
+  </item>
+  <separator />
+  <item label="Обои (галерея)…">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-wallpaper</command></action>
+  </item>
+  <item label="Параметры стола">
+    <action name="Execute"><command>pcmanfm --desktop-pref</command></action>
+  </item>
+  <item label="Перекрасить под обои">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-theme</command></action>
+  </item>
+  <item label="Эффект кассеты (вкл/выкл)">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-cassette toggle</command></action>
+  </item>
+  <item label="Скриншот">
+    <action name="Execute">
+      <command>@HOME@/.local/bin/ember-shot</command>
+    </action>
+  </item>
+  <item label="Настройки темы">
+    <action name="Execute"><command>lxappearance</command></action>
+  </item>
+  <separator />
+  <item label="Перезапустить панель">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-panel</command></action>
+  </item>
+  <item label="Перезапустить Openbox">
+    <action name="Restart" />
+  </item>
+  <separator />
+  <item label="Заблокировать экран">
+    <action name="Execute"><command>lxlock</command></action>
+  </item>
+  <item label="Выход…">
+    <action name="Execute"><command>lxsession-logout</command></action>
+  </item>
+</menu>
+
+</openbox_menu>

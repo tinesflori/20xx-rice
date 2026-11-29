@@ -1,0 +1,11 @@
+[Unit]
+Description=Ember: HTTP-мост через zapret
+After=default.target
+
+[Service]
+ExecStart=%h/.local/bin/ember-http-bridge
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
