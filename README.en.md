@@ -27,14 +27,20 @@ zsh with autosuggestions, and a SoundCloud TUI player.
   plus `eza`/`bat`/`zoxide`/`fzf` instead of bare `ls`/`cat`.
 - **Window tiling** — `ember-tile` lays windows out master + stack with gaps,
   like a tiling WM. `Super+Return` opens a terminal directly in the layout.
+- **Volume/brightness OSD** — themed dunst progress bar when you change them.
+- **Clipboard history** — `Super+V`: rofi list, selection copies it back.
+- **Now playing in polybar** — current MUSIC track; click pauses, right-click skips.
+- **Day/night wallpapers** — `ember-daynight` and a timer: light theme by day.
+- **Nerd Font icons** — glyphs in the panel and `eza --icons` in the terminal.
 - **Power menu** — `Super+Esc`: lock, logout, reboot, shutdown.
 - **Lock screen** — `Super+L`, i3lock-color tinted to the current wallpaper palette.
 - **Screen recording** — `Super+Shift+R` (toggle), files in `~/Videos`.
 - **dunst** — themed notifications.
 - **tmux** — themed status bar.
 - **MUSIC** — a terminal SoundCloud player written in Rust (ratatui + mpv):
-  Russian and English search, queue, playlists, likes. Album art is shown on
-  the right (kitty graphics, cached in `~/.cache/ember/covers`).
+  Russian and English search, queue, playlists, likes, cava equalizer. Album art
+  is shown on the right: kitty graphics in kitty, truecolor half-blocks in other
+  terminals and on Windows (cache in `~/.cache/ember/covers`).
 
 ## Requirements
 
@@ -53,6 +59,7 @@ automatically by the installer:
 |---|---|---|
 | DotGothic16 | OFL-1.1 | UI, terminal, panel, window titles |
 | JetBrains Mono | OFL-1.1 | terminal fallback |
+| Symbols Nerd Font | MIT / CC BY 4.0 | panel icons and `eza` |
 
 Manual install (offline):
 
@@ -97,6 +104,18 @@ chmod +x ~/.local/bin/ember-music
 You still need `mpv` for playback (`sudo pacman -S mpv` or your distro package).
 Album art uses the kitty graphics protocol.
 
+### AUR
+
+`packaging/aur/20xx-rice` contains a PKGBUILD and `.SRCINFO`. Once published on AUR:
+
+```bash
+yay -S 20xx-rice
+20xx-rice-install   # write configs to ~ and apply the theme
+```
+
+The package installs the theme into `/usr/share/20xx-rice` and puts the installer
+shortcut in `/usr/bin`; configs are written to your home directory when you run it.
+
 ### Windows
 
 The player also builds for Windows — grab the `.exe` from
@@ -111,8 +130,8 @@ The player also builds for Windows — grab the `.exe` from
 
 - queue and playlists: `%APPDATA%\ember`
 - cache: `%LOCALAPPDATA%\ember`
-- album art is not drawn on Windows yet (needs the kitty protocol); everything
-  else works: search, queue, playlists, likes, seeking, progress-bar clicks.
+- album art is drawn with truecolor half-blocks (same as any non-kitty terminal);
+  everything works: search, queue, playlists, likes, seeking, progress-bar clicks.
 
 ### Desktops and other resolutions
 
@@ -187,6 +206,8 @@ on their own monitor).
 | `Super+Shift+R` | screen recording on/off |
 | `Super+L` | lock screen |
 | `Super+Esc` | power menu |
+| `Super+V` | clipboard history |
+| `XF86Audio*` | pause / next / previous track |
 | `Super+Space` | Openbox menu |
 | `Super+Q` / `Super+F` | close / maximize |
 

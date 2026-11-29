@@ -1,0 +1,17 @@
+#!/bin/bash
+# ember-osd — всплывающее уведомление с полоской (звук, яркость).
+# usage: ember-osd volume 60 [состояние]  |  ember-osd brightness 80
+export PATH=/usr/local/bin:/usr/bin:/bin
+kind="$1"
+val="${2:-0}"
+extra="$3"
+case "$kind" in
+    volume)     icon="audio-volume-high"; title="Звук" ;;
+    brightness) icon="display-brightness"; title="Яркость" ;;
+    *)          icon="dialog-information"; title="${kind:-20XX}" ;;
+esac
+notify-send -a 20XX -i "$icon" \
+    -h string:x-dunst-stack-tag:ember-osd \
+    -h "int:value:$val" \
+    "$title" "${val}%${extra:+ $extra}" 2>/dev/null
+exit 0

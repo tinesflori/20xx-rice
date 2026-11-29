@@ -1,0 +1,10 @@
+[Unit]
+Description=Ember: проверка день/ночь раз в час
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=ember-daynight.service
+
+[Install]
+WantedBy=timers.target

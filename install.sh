@@ -40,7 +40,7 @@ if [ "$SKIP_PACKAGES" -eq 0 ]; then
         picom polybar rofi dunst maim slop xclip tmux \
         zsh zsh-autosuggestions zsh-syntax-highlighting \
         kitty gcc python-pillow python-gobject imagemagick mpv fastfetch \
-        bat eza zoxide fzf cava xorg-xinput xorg-xdpyinfo xorg-xwininfo wmctrl || warn "часть пакетов не установилась"
+        bat eza zoxide fzf cava unzip xorg-xinput xorg-xdpyinfo xorg-xwininfo wmctrl || warn "часть пакетов не установилась"
     sudo pacman -S --needed --noconfirm arc-gtk-theme-eos eos-qogir-icons 2>/dev/null \
         || warn "Arc/Qogir недоступны — тема GTK/иконки могут не собраться"
     if ! command -v i3lock >/dev/null 2>&1; then
@@ -103,7 +103,9 @@ for s in ember-theme ember-watch ember-taskbar ember-wallpaper \
          ember-shot ember-panel ember-brightness ember-http-bridge \
          ember-cassette ember-cassette.py ember-cava \
          ember-power ember-lock ember-record ember-updates ember-update-run \
-         ember-battery ember-net ember-check ember-tile ember-term; do
+         ember-battery ember-net ember-check ember-tile ember-term \
+         ember-osd ember-volume ember-clip ember-nowplaying ember-media \
+         ember-daynight; do
     install -Dm755 "$REPO/scripts/$s" "$H/.local/bin/$s"
 done
 install -Dm644 "$REPO/scripts/xwin.py"        "$H/.local/share/ember/xwin.py"
@@ -147,6 +149,19 @@ if [ ! -f "$FDIR/JetBrainsMono-Regular.ttf" ]; then
         https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip; then
         unzip -qo "$TMP/jbm.zip" -d "$TMP/jbm" 2>/dev/null || true
         cp "$TMP"/jbm/fonts/ttf/*.ttf "$FDIR/" 2>/dev/null || warn "JetBrains Mono не распаковался"
+    fi
+    rm -rf "$TMP"
+fi
+SYM="$H/.local/share/fonts/nerd"
+if ! fc-list 2>/dev/null | grep -qi "Symbols Nerd Font"; then
+    mkdir -p "$SYM"
+    TMP=$(mktemp -d)
+    if curl -sL --max-time 90 -o "$TMP/nerd.zip" \
+        https://github.com/ryanoasis/nerd-fonts/releases/latest/download/NerdFontsSymbolsOnly.zip; then
+        unzip -qo "$TMP/nerd.zip" 'SymbolsNerdFont*.ttf' -d "$SYM" 2>/dev/null \
+            || warn "символы Nerd Font не распаковались"
+    else
+        warn "Nerd Font (символы) не скачался — иконки будут пустыми"
     fi
     rm -rf "$TMP"
 fi
@@ -198,13 +213,17 @@ cp -n "$REPO"/assets/openbox/*.xbm "$H/.themes/20XX/openbox-3/" 2>/dev/null || t
 # ───────── обои и применение ─────────
 say "Обои и тема"
 python3 "$REPO/assets/make-wallpaper.py" || warn "обои не сгенерировались"
+EMBER_WALL_LIGHT=1 python3 "$REPO/assets/make-wallpaper.py" >/dev/null 2>&1 \
+    || warn "светлые обои не сгенерировались"
 "$H/.local/bin/ember-theme" "$H/.wallpapers/ember.png" || warn "тема не применилась"
 
 # ───────── systemd ─────────
 say "Службы"
 mkdir -p "$H/.config/systemd/user"
-for u in ember-http-bridge; do
+for u in ember-http-bridge ember-daynight; do
     install -Dm644 "$REPO/systemd/$u.service" "$H/.config/systemd/user/$u.service"
+    [ -f "$REPO/systemd/$u.timer" ] && \
+        install -Dm644 "$REPO/systemd/$u.timer" "$H/.config/systemd/user/$u.timer"
 done
 systemctl --user daemon-reload 2>/dev/null || true
 if [ "$WITH_ZAPRET" -eq 1 ]; then
@@ -212,6 +231,7 @@ if [ "$WITH_ZAPRET" -eq 1 ]; then
         && ok "HTTP-мост через zapret включён" \
         || warn "мост не включился"
 fi
+systemctl --user enable --now ember-daynight.timer 2>/dev/null || true
 
 # ───────── ярлык плеера ─────────
 mkdir -p "$H/.local/share/applications" "$H/.local/share/icons"

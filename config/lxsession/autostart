@@ -2,4 +2,5 @@
 @dunst
 @pcmanfm --desktop --profile LXDE
 @picom --config @HOME@/.config/picom/picom.conf
+@@HOME@/.local/bin/ember-clip watch
 @@HOME@/.local/bin/ember-watch

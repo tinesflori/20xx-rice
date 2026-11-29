@@ -5,6 +5,9 @@
   <item label="Терминал">
     <action name="Execute"><command>@HOME@/.local/bin/ember-term</command></action>
   </item>
+  <item label="Буфер обмена">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-clip menu</command></action>
+  </item>
   <item label="Разложить окна">
     <action name="Execute"><command>@HOME@/.local/bin/ember-tile</command></action>
   </item>

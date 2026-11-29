@@ -39,11 +39,27 @@ def screen_size():
 W, H = screen_size()
 S = W / 1366.0  # масштаб элементов под ширину экрана
 
-BG_TOP = (12, 7, 8)
-BG_BOT = (30, 17, 20)
-RED = (217, 74, 90)
-RED_HI = (255, 107, 122)
-DEEP = (130, 30, 44)
+LIGHT = os.environ.get("EMBER_WALL_LIGHT") == "1"
+if LIGHT:
+    BG_TOP = (240, 234, 228)
+    BG_BOT = (213, 204, 198)
+    RED = (196, 62, 78)
+    RED_HI = (224, 86, 102)
+    DEEP = (240, 198, 204)
+    VIGNETTE = (250, 246, 242)
+    GLOW = 0.55
+    GRAIN = 0.035
+    NAME = "ember-day.png"
+else:
+    BG_TOP = (12, 7, 8)
+    BG_BOT = (30, 17, 20)
+    RED = (217, 74, 90)
+    RED_HI = (255, 107, 122)
+    DEEP = (130, 30, 44)
+    VIGNETTE = (4, 2, 3)
+    GLOW = 0.82
+    GRAIN = 0.065
+    NAME = "ember.png"
 
 
 def vgrad(w, h, top, bot):
@@ -74,7 +90,7 @@ def main():
     blob(gd, W * 0.70, H * 0.62, 700 * S, DEEP, max_a=170, power=1.2)
     blob(gd, W * 0.08, H * 0.95, 380 * S, DEEP, max_a=120, power=1.4)
     glow = glow.filter(ImageFilter.GaussianBlur(int(150 * S)))
-    img = Image.blend(base, glow, 0.82)
+    img = Image.blend(base, glow, GLOW)
 
     rings = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     rd = ImageDraw.Draw(rings)
@@ -90,13 +106,13 @@ def main():
     vig = Image.new("L", (W, H), 0)
     ImageDraw.Draw(vig).ellipse([-W * 0.18, -H * 0.30, W * 1.18, H * 1.30], fill=255)
     vig = vig.filter(ImageFilter.GaussianBlur(int(180 * S)))
-    img = Image.composite(img, Image.new("RGB", (W, H), (4, 2, 3)), vig)
+    img = Image.composite(img, Image.new("RGB", (W, H), VIGNETTE), vig)
 
     noise = Image.effect_noise((W, H), 10).convert("L")
     grain = Image.merge("RGB", [noise] * 3)
-    img = Image.blend(img, grain, 0.065)
+    img = Image.blend(img, grain, GRAIN)
 
-    path = os.path.join(OUT, "ember.png")
+    path = os.path.join(OUT, NAME)
     img.save(path)
     print("обои:", path)
 

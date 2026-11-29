@@ -16,6 +16,7 @@ These are **not** stored in the repository, the installer fetches them:
 |---|---|---|
 | [DotGothic16](https://github.com/google/fonts/tree/main/ofl/dotgothic16) | UI, terminal, window titles, panel | OFL-1.1 |
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | terminal fallback | OFL-1.1 |
+| [Symbols Nerd Font](https://github.com/ryanoasis/nerd-fonts) | panel/terminal icons | MIT (glyphs also CC BY 4.0) |
 
 Both licenses allow free use, modification and redistribution.
 

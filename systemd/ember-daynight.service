@@ -1,0 +1,7 @@
+[Unit]
+Description=Ember: светлая/тёмная тема по времени
+After=default.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ember-daynight auto

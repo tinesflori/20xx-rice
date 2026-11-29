@@ -1,0 +1,29 @@
+#!/bin/bash
+# ember-volume — громкость 0..100% + OSD в стиле темы
+export PATH=/usr/local/bin:/usr/bin:/bin
+SINK="@DEFAULT_SINK@"
+
+case "$1" in
+    up)   pactl set-sink-volume "$SINK" +5% ;;
+    down) pactl set-sink-volume "$SINK" -5% ;;
+    mute) pactl set-sink-mute "$SINK" toggle ;;
+esac
+
+cur=$(pactl get-sink-volume "$SINK" 2>/dev/null | grep -oE '[0-9]+%' | head -1 | tr -d '%')
+[ -z "$cur" ] && exit 0
+if [ "$cur" -gt 100 ]; then
+    pactl set-sink-volume "$SINK" 100%
+    cur=100
+fi
+
+state=""
+if pactl get-sink-mute "$SINK" 2>/dev/null | grep -q "yes"; then
+    state="(выкл)"
+fi
+
+osd="$HOME/.local/bin/ember-osd"
+if [ -x "$osd" ]; then
+    "$osd" volume "$cur" "$state"
+else
+    notify-send -a 20XX -i audio-volume-high -h "int:value:$cur" "Звук" "${cur}% $state" 2>/dev/null
+fi

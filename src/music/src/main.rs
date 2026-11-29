@@ -78,6 +78,8 @@ struct State {
     status: String,
     now: String,
     cover: Option<PathBuf>,
+    cover_px: Option<(u32, u32, Vec<[u8; 3]>)>,
+    eq: Vec<u8>,
     playing: Option<Track>,
     playing_ctx: Vec<Track>,
     playing_idx: i64,
@@ -99,6 +101,7 @@ struct App {
     mpv: Mutex<Mpv>,
     proxy: Option<String>,
     kitty: bool,
+    cava: Mutex<Option<Child>>,
     art: Mutex<Option<Rect>>,
     cover_ui: Mutex<CoverUi>,
 }
@@ -869,6 +872,7 @@ fn start_track(app: &Arc<App>, t: Track, ctx: &[Track], idx: i64) -> bool {
             s.has_playing = true;
             s.now = format!("{} — {}", t.title, t.user);
             s.cover = None;
+            s.cover_px = None;
             s.playing = Some(t.clone());
             s.playing_ctx = ctx.to_vec();
             s.playing_idx = idx;
@@ -910,15 +914,31 @@ fn cover_url(raw: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+fn cover_thumb(path: &Path) -> Option<(u32, u32, Vec<[u8; 3]>)> {
+    let img = image::open(path).ok()?;
+    let small = img
+        .resize_exact(48, 48, image::imageops::FilterType::Triangle)
+        .to_rgb8();
+    let (w, h) = small.dimensions();
+    let px = small.pixels().map(|p| [p[0], p[1], p[2]]).collect();
+    Some((w, h, px))
+}
+
+fn set_cover(s: &mut State, id: i64, path: PathBuf) {
+    if s.playing.as_ref().map(|p| p.id) == Some(id) {
+        s.cover_px = cover_thumb(&path);
+        s.cover = Some(path);
+    }
+}
+
 fn prepare_cover(app: &Arc<App>, t: Track) {
+    let dbg = env::var("EMBER_COVER_DEBUG").is_ok();
     let dir = cache_dir().join("covers");
     let _ = fs::create_dir_all(&dir);
     let png = dir.join(format!("{}.png", t.id));
     if png.exists() {
         let mut s = app.st.lock().unwrap();
-        if s.playing.as_ref().map(|p| p.id) == Some(t.id) {
-            s.cover = Some(png);
-        }
+        set_cover(&mut s, t.id, png);
         return;
     }
     let app = Arc::clone(app);
@@ -927,18 +947,37 @@ fn prepare_cover(app: &Arc<App>, t: Track) {
             Some(r) => r.clone(),
             None => match api(app.proxy.as_deref(), &format!("/tracks/{}", t.id), &[]) {
                 Ok(v) => v,
-                Err(_) => return,
+                Err(e) => {
+                    if dbg { eprintln!("cover {}: track: {}", t.id, e.msg); }
+                    return;
+                }
             },
         };
         let Some(url) = cover_url(&raw) else {
+            if dbg { eprintln!("cover {}: нет artwork_url", t.id); }
             return;
         };
-        let Ok(bytes) = http_bytes(app.proxy.as_deref(), &url, 25) else {
-            return;
+        if dbg { eprintln!("cover {}: {}", t.id, url); }
+        let bytes = match http_bytes(app.proxy.as_deref(), &url, 12) {
+            Ok(b) => b,
+            Err(e) => {
+                if dbg { eprintln!("cover {}: http через прокси: {}", t.id, e); }
+                match http_bytes(None, &url, 12) {
+                    Ok(b) => b,
+                    Err(e2) => {
+                        if dbg { eprintln!("cover {}: http напрямую: {}", t.id, e2); }
+                        return;
+                    }
+                }
+            }
         };
         // декодируем jpeg и пишем png сами — внешний ImageMagick не нужен
-        let Ok(img) = image::load_from_memory(&bytes) else {
-            return;
+        let img = match image::load_from_memory(&bytes) {
+            Ok(i) => i,
+            Err(e) => {
+                if dbg { eprintln!("cover {}: decode: {}", t.id, e); }
+                return;
+            }
         };
         let img = if img.width() > 512 || img.height() > 512 {
             img.resize(512, 512, image::imageops::FilterType::Triangle)
@@ -951,10 +990,11 @@ fn prepare_cover(app: &Arc<App>, t: Track) {
             return;
         }
         if fs::write(&png, &png_bytes).is_ok() {
+            if dbg { eprintln!("cover {}: записана {}", t.id, png.display()); }
             let mut s = app.st.lock().unwrap();
-            if s.playing.as_ref().map(|p| p.id) == Some(t.id) {
-                s.cover = Some(png.clone());
-            }
+            set_cover(&mut s, t.id, png.clone());
+        } else if dbg {
+            eprintln!("cover {}: не записалась", t.id);
         }
     });
 }
@@ -1101,6 +1141,8 @@ struct Snap {
     now: String,
     playing_id: i64,
     cover: bool,
+    cover_px: Option<(u32, u32, Vec<[u8; 3]>)>,
+    eq: Vec<u8>,
 }
 
 fn snapshot(app: &Arc<App>, rows: usize) -> Snap {
@@ -1134,6 +1176,8 @@ fn snapshot(app: &Arc<App>, rows: usize) -> Snap {
         now: s.now.clone(),
         playing_id: s.playing.as_ref().map(|t| t.id).unwrap_or(0),
         cover: s.cover.is_some(),
+        cover_px: if app.kitty { None } else { s.cover_px.clone() },
+        eq: s.eq.clone(),
     }
 }
 
@@ -1142,8 +1186,88 @@ fn fmt_time(secs: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+fn nowplaying_json(app: &Arc<App>, pr: &Value) -> String {
+    let sock = app.mpv.lock().unwrap().addr.clone();
+    let s = app.st.lock().unwrap();
+    let (title, user) = s
+        .playing
+        .as_ref()
+        .map(|t| (t.title.clone(), t.user.clone()))
+        .unwrap_or_default();
+    json!({
+        "title": title,
+        "user": user,
+        "now": s.now,
+        "playing": s.has_playing,
+        "paused": pr.get("pause").and_then(Value::as_bool).unwrap_or(false),
+        "pos": pr.get("time-pos").and_then(Value::as_f64).unwrap_or(0.0),
+        "dur": pr.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
+        "sock": sock,
+        "ts": now_secs() as i64,
+    })
+    .to_string()
+}
+
+#[cfg(unix)]
+fn start_eq(app: &Arc<App>) {
+    use std::io::BufRead;
+    let dir = cache_dir();
+    let _ = fs::create_dir_all(&dir);
+    let conf = dir.join("cava-player.conf");
+    let text = "[general]\nbars = 12\nframerate = 30\n                [output]\nmethod = raw\nraw_target = /dev/stdout\n                data_format = ascii\nascii_max_range = 7\n                bar_delim = ;\nframe_delim = \\n\n";
+    if fs::write(&conf, text).is_err() {
+        return;
+    }
+    let child = Command::new("cava")
+        .arg("-p")
+        .arg(&conf)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return;
+    };
+    let stdout = child.stdout.take();
+    *app.cava.lock().unwrap() = Some(child);
+    if let Some(out) = stdout {
+        let app2 = Arc::clone(app);
+        thread::spawn(move || {
+            let reader = std::io::BufReader::new(out);
+            let mut last = Instant::now() - Duration::from_secs(1);
+            for line in reader.lines() {
+                let Ok(line) = line else { break };
+                let vals: Vec<u8> = line
+                    .trim()
+                    .split(';')
+                    .filter_map(|v| v.parse::<u8>().ok())
+                    .collect();
+                if vals.is_empty() || last.elapsed() < Duration::from_millis(80) {
+                    continue;
+                }
+                last = Instant::now();
+                let mut s = app2.st.lock().unwrap();
+                s.eq = vals;
+            }
+        });
+    }
+}
+
+fn sample_rgb(px: &[[u8; 3]], pw: u32, ph: u32, x: u32, y: u32, cw: u32, ch: u32) -> [u8; 3] {
+    let sx = (x.saturating_mul(pw) / cw.max(1)).min(pw.saturating_sub(1));
+    let sy = (y.saturating_mul(ph) / ch.max(1)).min(ph.saturating_sub(1));
+    px[(sy * pw + sx) as usize]
+}
+
 fn ui(f: &mut Frame, app: &Arc<App>, pr: &Value) {
     let area = f.area();
+    if area.height < 10 || area.width < 40 {
+        f.render_widget(
+            Paragraph::new("20XX MUSIC — окно слишком маленькое")
+                .style(Style::new().fg(ACCENT)),
+            area,
+        );
+        return;
+    }
     let w = area.width;
     let chunks = Layout::vertical([
         Constraint::Length(1),
@@ -1161,7 +1285,8 @@ fn ui(f: &mut Frame, app: &Arc<App>, pr: &Value) {
 
     let snap = snapshot(app, chunks[4].height as usize);
     let content = chunks[4];
-    let art = if app.kitty && snap.cover && content.width >= 78 && content.height >= 8 {
+    let can_art = snap.cover && (app.kitty || snap.cover_px.is_some());
+    let art = if can_art && content.width >= 78 && content.height >= 8 {
         let rows = content.height.min(14);
         let cols = rows
             .saturating_mul(2)
@@ -1287,6 +1412,52 @@ fn ui(f: &mut Frame, app: &Arc<App>, pr: &Value) {
     )));
     let bar_area = Rect::new(1, chunks[7].y, w.saturating_sub(1), 1);
     f.render_widget(Paragraph::new(Line::from(spans)), bar_area);
+
+    // эквалайзер
+    if !snap.eq.is_empty() {
+        let glyphs = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+        let bars: String = snap
+            .eq
+            .iter()
+            .take(14)
+            .map(|v| glyphs[(*v as usize).min(7)])
+            .collect();
+        let bw = bars.chars().count() as u16;
+        if w > bw + 2 {
+            f.render_widget(
+                Paragraph::new(Line::from(Span::styled(
+                    bars,
+                    Style::new().fg(ACCENT2),
+                ))),
+                Rect::new(w - bw - 1, chunks[5].y, bw, 1),
+            );
+        }
+    }
+
+    // обложка полублоками — для Windows и терминалов без kitty
+    if !app.kitty {
+        if let (Some(art), Some((pw, ph, px))) = (art, snap.cover_px.as_ref()) {
+            let cw = art.width.max(1) as u32;
+            let ch = (art.height as u32).saturating_mul(2).max(1);
+            for cy in 0..art.height {
+                let mut spans = Vec::with_capacity(art.width as usize);
+                for cx in 0..art.width {
+                    let top = sample_rgb(px, *pw, *ph, cx as u32, cy as u32 * 2, cw, ch);
+                    let bot = sample_rgb(px, *pw, *ph, cx as u32, cy as u32 * 2 + 1, cw, ch);
+                    spans.push(Span::styled(
+                        "▀",
+                        Style::new()
+                            .fg(Color::Rgb(top[0], top[1], top[2]))
+                            .bg(Color::Rgb(bot[0], bot[1], bot[2])),
+                    ));
+                }
+                f.render_widget(
+                    Paragraph::new(Line::from(spans)),
+                    Rect::new(art.x, art.y + cy, art.width, 1),
+                );
+            }
+        }
+    }
 }
 
 // ─────────────────────── ввод ───────────────────────
@@ -1792,6 +1963,8 @@ fn main() -> io::Result<()> {
             buf: String::new(),
             now: String::new(),
             cover: None,
+            cover_px: None,
+            eq: Vec::new(),
             playing: None,
             playing_ctx: Vec::new(),
             playing_idx: -1,
@@ -1803,6 +1976,7 @@ fn main() -> io::Result<()> {
             has_playing: false,
         }),
         mpv: Mutex::new(Mpv::new(proxy.as_deref())),
+        cava: Mutex::new(None),
         proxy,
         kitty,
         art: Mutex::new(None),
@@ -1811,6 +1985,9 @@ fn main() -> io::Result<()> {
             placement: None,
         }),
     });
+
+    #[cfg(unix)]
+    start_eq(&app);
 
     if !start_query.is_empty() {
         {
@@ -1834,6 +2011,7 @@ fn main() -> io::Result<()> {
     let mut running = true;
     let mut pr = Value::Null;
     let mut pr_time = 0.0f64;
+    let mut np_time = 0.0f64;
 
     while running {
         let now = now_secs();
@@ -1845,6 +2023,11 @@ fn main() -> io::Result<()> {
         terminal.draw(|f| ui(f, &app, &pr))?;
         if app.kitty {
             draw_cover(&mut terminal, &app)?;
+        }
+        if now - np_time > 2.0 {
+            let p = cache_dir().join("nowplaying.json");
+            let _ = fs::write(&p, nowplaying_json(&app, &pr));
+            np_time = now;
         }
 
         if event::poll(Duration::from_millis(250))? {
@@ -1862,6 +2045,12 @@ fn main() -> io::Result<()> {
     if app.kitty && app.cover_ui.lock().unwrap().image_id != 0 {
         delete_images(&mut terminal)?;
     }
+    if let Some(mut c) = app.cava.lock().unwrap().take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    let _ = fs::remove_file(cache_dir().join("nowplaying.json"));
+
     write!(
         terminal.backend_mut(),
         "\x1b[?1000l\x1b[?1002l\x1b[?1006l"

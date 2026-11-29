@@ -36,7 +36,7 @@ fi
 # ── нужные команды ──
 missing=""
 for c in polybar rofi picom kitty mpv cava dunst pcmanfm openbox python3 ffmpeg \
-         xrandr xprop xdpyinfo xwininfo wmctrl notify-send; do
+         xrandr xprop xdpyinfo xwininfo wmctrl notify-send xclip cava; do
     command -v "$c" >/dev/null 2>&1 || missing="$missing $c"
 done
 if [ -z "$missing" ]; then
@@ -45,6 +45,11 @@ else
     bad "не найдены команды:$missing"
 fi
 command -v magick >/dev/null 2>&1 || warn "нет ImageMagick (magick) — тема без реколора иконок"
+if fc-list 2>/dev/null | grep -qi "Symbols Nerd Font"; then
+    pass "иконки Nerd Font установлены"
+else
+    warn "нет Symbols Nerd Font — иконки в панели будут пустыми"
+fi
 
 # ── X / панель ──
 if [ -z "$DISPLAY" ]; then

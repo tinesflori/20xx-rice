@@ -1,0 +1,3 @@
+#!/bin/bash
+# Запуск установщика 20XX rice из системного каталога
+exec /usr/share/20xx-rice/install.sh --skip-packages "$@"
