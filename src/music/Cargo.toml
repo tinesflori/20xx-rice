@@ -1,6 +1,6 @@
 [package]
 name = "ember-music"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "20XX rice: terminal SoundCloud player"
 
@@ -13,6 +13,7 @@ ureq = { version = "2.12", features = ["json"] }
 regex = "1"
 libc = "0.2"
 base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [profile.release]
 opt-level = 2

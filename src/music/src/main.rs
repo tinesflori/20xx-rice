@@ -723,25 +723,24 @@ fn prepare_cover(app: &Arc<App>, t: Track) {
         let Some(url) = cover_url(&raw) else {
             return;
         };
-        let jpg = dir.join(format!("{}.jpg", t.id));
-        if !jpg.exists() {
-            let Ok(bytes) = http_bytes(app.proxy.as_deref(), &url, 25) else {
-                return;
-            };
-            if bytes.is_empty() || fs::write(&jpg, &bytes).is_err() {
-                return;
-            }
+        let Ok(bytes) = http_bytes(app.proxy.as_deref(), &url, 25) else {
+            return;
+        };
+        // декодируем jpeg и пишем png сами — внешний ImageMagick не нужен
+        let Ok(img) = image::load_from_memory(&bytes) else {
+            return;
+        };
+        let img = if img.width() > 512 || img.height() > 512 {
+            img.resize(512, 512, image::imageops::FilterType::Triangle)
+        } else {
+            img
+        };
+        let mut png_bytes: Vec<u8> = Vec::new();
+        let mut cursor = std::io::Cursor::new(&mut png_bytes);
+        if img.write_to(&mut cursor, image::ImageFormat::Png).is_err() {
+            return;
         }
-        let ok = Command::new("magick")
-            .arg(&jpg)
-            .arg("-resize")
-            .arg("512x512")
-            .arg(&png)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            let _ = fs::remove_file(&jpg);
+        if fs::write(&png, &png_bytes).is_ok() {
             let mut s = app.st.lock().unwrap();
             if s.playing.as_ref().map(|p| p.id) == Some(t.id) {
                 s.cover = Some(png.clone());

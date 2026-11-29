@@ -79,6 +79,22 @@ Options:
 | `--with-animations` | build picom with window animations (pijulius branch) |
 | `--skip-packages` | do not touch pacman |
 
+### Prebuilt player binary
+
+If you don't want to compile Rust, grab the static binary from
+[Releases](https://github.com/tinesflori/20xx-rice/releases/latest). It is built
+against musl, has no glibc dependency and runs on any x86_64 distribution:
+
+```bash
+mkdir -p ~/.local/bin
+curl -L -o ~/.local/bin/ember-music \
+  https://github.com/tinesflori/20xx-rice/releases/latest/download/ember-music-linux-x86_64
+chmod +x ~/.local/bin/ember-music
+```
+
+You still need `mpv` for playback (`sudo pacman -S mpv` or your distro package).
+Album art uses the kitty graphics protocol.
+
 Log out and back in when finished.
 
 ## Keybindings

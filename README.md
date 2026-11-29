@@ -79,6 +79,22 @@ cd ~/20xx-rice
 | `--with-animations` | собирает picom с анимациями окон (ветка pijulius) |
 | `--skip-packages` | не трогать pacman (если всё уже стоит) |
 
+### Готовый бинарник плеера
+
+Если не хочется собирать Rust, возьми статический бинарник из
+[Releases](https://github.com/tinesflori/20xx-rice/releases/latest) — он собран
+под musl, не тянет glibc и работает на любом x86_64-дистрибутиве:
+
+```bash
+mkdir -p ~/.local/bin
+curl -L -o ~/.local/bin/ember-music \
+  https://github.com/tinesflori/20xx-rice/releases/latest/download/ember-music-linux-x86_64
+chmod +x ~/.local/bin/ember-music
+```
+
+Для звука всё равно нужен `mpv` в системе: `sudo pacman -S mpv` (или пакет
+`mpv` из репозитория дистрибутива). Обложки рисуются через kitty graphics.
+
 После установки перезайди в сессию LXDE.
 
 ## Горячие клавиши
