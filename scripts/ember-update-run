@@ -1,0 +1,4 @@
+#!/bin/bash
+# ember-update-run — открыть терминал с обновлением
+exec kitty --class=update -T "Обновление системы" -o initial_window_width=900 -o initial_window_height=560 \
+    -e bash -c 'sudo pacman -Syu; echo; read -n1 -r -p "нажми клавишу, чтобы закрыть"'

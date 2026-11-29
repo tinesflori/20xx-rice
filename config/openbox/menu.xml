@@ -27,6 +27,9 @@
   <item label="Эффект кассеты (вкл/выкл)">
     <action name="Execute"><command>@HOME@/.local/bin/ember-cassette toggle</command></action>
   </item>
+  <item label="Запись экрана (вкл/выкл)">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-record</command></action>
+  </item>
   <item label="Скриншот">
     <action name="Execute">
       <command>@HOME@/.local/bin/ember-shot</command>
@@ -44,7 +47,10 @@
   </item>
   <separator />
   <item label="Заблокировать экран">
-    <action name="Execute"><command>lxlock</command></action>
+    <action name="Execute"><command>@HOME@/.local/bin/ember-lock</command></action>
+  </item>
+  <item label="Питание…">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-power</command></action>
   </item>
   <item label="Выход…">
     <action name="Execute"><command>lxsession-logout</command></action>

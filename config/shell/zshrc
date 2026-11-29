@@ -9,16 +9,27 @@ SAVEHIST=50000
 setopt HIST_IGNORE_DUPS HIST_IGNORE_SPACE SHARE_HISTORY INC_APPEND_HISTORY
 
 # ───────── алиасы ─────────
-alias ls='ls --color=auto --group-directories-first --human-readable'
-alias ll='ls -lah'
-alias la='ls -A'
-alias l='ls -CF'
+alias ls='eza --group-directories-first'
+alias ll='eza -lah --group-directories-first --git'
+alias la='eza -a --group-directories-first'
+alias lt='eza --tree --level=2'
 alias grep='grep --color=auto'
+alias cat='bat --paging=never'
 alias df='df -h'
 alias free='free -h'
 alias ..='cd ..'
 alias ...='cd ../..'
 alias music='ember-music'
+alias matrix='cmatrix -ab -C red'
+alias pipes='pipes.sh -t 0 -p 2 -r 0'
+alias vis='cava'
+
+
+# ───────── современные CLI ─────────
+export BAT_THEME="Monokai Extended"
+eval "$(zoxide init zsh)"
+[ -f /usr/share/fzf/key-bindings.zsh ] && source /usr/share/fzf/key-bindings.zsh
+[ -f /usr/share/fzf/completion.zsh ] && source /usr/share/fzf/completion.zsh
 
 # ───────── палитра ─────────
 export LS_COLORS='di=38;5;167:ln=38;5;174:so=38;5;174:pi=38;5;174:ex=38;5;108:bd=38;5;108:cd=38;5;108:su=38;5;203:sg=38;5;203:tw=38;5;108:ow=38;5;108:or=38;5;203:mi=38;5;203:*.tar=38;5;174:*.gz=38;5;174:*.xz=38;5;174:*.zip=38;5;174:*.7z=38;5;174:*.jpg=38;5;110:*.jpeg=38;5;110:*.png=38;5;110:*.gif=38;5;110:*.svg=38;5;110:*.mp3=38;5;176:*.flac=38;5;176:*.ogg=38;5;176:*.mp4=38;5;176:*.mkv=38;5;176:*.pdf=38;5;203:*.md=38;5;253:*.txt=38;5;253:*.conf=38;5;244:*.sh=38;5;108'
@@ -80,9 +91,7 @@ autoload -Uz add-zsh-hook
 add-zsh-hook precmd __ember_precmd
 
 # ───────── приветствие ─────────
-fastfetch 2>/dev/null
+[ -z "$NO_BANNER" ] && fastfetch 2>/dev/null
 
 printf ' \e[38;5;167m▓\e[0m \e[38;5;244m%s\e[0m\n' "$(date '+%a %d %b %H:%M')"
 
-# ───────── opencode ─────────
-export PATH=@HOME@/.opencode/bin:$PATH

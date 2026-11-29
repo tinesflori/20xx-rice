@@ -1,0 +1,11 @@
+#!/bin/bash
+# ember-power — меню питания в rofi
+choice=$(printf '%s\n' "Блокировать" "Выйти" "Перезагрузить" "Выключить" \
+    | rofi -dmenu -i -p "Питание" -theme "$HOME/.config/rofi/ember.rasi")
+
+case "$choice" in
+    Блокировать)  exec "$HOME/.local/bin/ember-lock" ;;
+    Выйти)        exec lxsession-logout ;;
+    Перезагрузить) systemctl reboot ;;
+    Выключить)    systemctl poweroff ;;
+esac

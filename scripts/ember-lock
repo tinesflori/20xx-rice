@@ -1,0 +1,59 @@
+#!/bin/bash
+# ember-lock — экран блокировки в палитре текущих обоев
+export PATH=/usr/bin:/bin
+STATE="$HOME/.config/ember/state.json"
+WALL=""; ACCENT="ff8b96"; BG="150d0f"; FG="e8e2e2"; BORDER="3a2328"
+
+if [ -r "$STATE" ]; then
+    read -r WALL ACCENT BG FG BORDER < <(python3 - "$STATE" <<'EOF'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    p = d.get("palette", {})
+    print(d.get("wallpaper", ""),
+          p.get("accent2", "#ff8b96").lstrip("#"),
+          p.get("bg0", "#150d0f").lstrip("#"),
+          p.get("fg", "#e8e2e2").lstrip("#"),
+          p.get("border", "#3a2328").lstrip("#"))
+except Exception:
+    print("", "ff8b96", "150d0f", "e8e2e2", "3a2328")
+EOF
+)
+fi
+
+ARGS=(
+    --clock
+    --time-str="%H:%M"
+    --date-str="%d %b"
+    --time-font="DotGothic16"
+    --date-font="DotGothic16"
+    --verif-font="DotGothic16"
+    --insidever-color="${BG}ee"
+    --insidewrong-color="${BG}ee"
+    --inside-color="${BG}dd"
+    --ringver-color="${ACCENT}ff"
+    --ringwrong-color="ff4d4dff"
+    --ring-color="${BORDER}ff"
+    --line-color="00000000"
+    --separator-color="${BORDER}ff"
+    --verif-color="${ACCENT}ff"
+    --wrong-color="ff4d4dff"
+    --time-color="${ACCENT}ff"
+    --date-color="${FG}ff"
+    --keyhl-color="${ACCENT}ff"
+    --bshl-color="ff4d4dff"
+    --layout-color="${FG}ff"
+    --verif-text="Проверка…"
+    --wrong-text="Неверно"
+    --noinput-text="Пароль"
+)
+
+WALLARGS=()
+[ -n "$WALL" ] && [ -f "$WALL" ] && WALLARGS=(-i "$WALL")
+
+# i3lock-color понимает цвета и шрифты; обычный i3lock — только картинку
+if i3lock --version 2>&1 | grep -q 'i3lock-color\|Cassandra Fox'; then
+    exec i3lock "${WALLARGS[@]}" --blur=4 "${ARGS[@]}"
+else
+    exec i3lock "${WALLARGS[@]}" -c "${ACCENT}ff"
+fi

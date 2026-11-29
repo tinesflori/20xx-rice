@@ -18,12 +18,16 @@ zsh with autosuggestions, and a SoundCloud TUI player.
 - **Pixel icons** — folders, drives and trash are regenerated as 8-bit SVG and
   tinted with the current palette.
 - **polybar** — workspaces, clickable window list, cava equalizer, CPU/RAM,
-  battery, volume, network, clock.
+  battery, volume, network, update counter, clock.
 - **Window animations** — soft open/close and workspace transitions
   (requires the picom animations fork, flag `--with-animations`).
 - **Cassette effect** — VHS overlay with scanlines, grain and a tracking band,
   plus insert/eject sounds. `Super+Shift+V`.
-- **zsh** — history autosuggestions, syntax highlighting, git-aware prompt.
+- **zsh** — history autosuggestions, syntax highlighting, git-aware prompt,
+  plus `eza`/`bat`/`zoxide`/`fzf` instead of bare `ls`/`cat`.
+- **Power menu** — `Super+Esc`: lock, logout, reboot, shutdown.
+- **Lock screen** — `Super+L`, i3lock-color tinted to the current wallpaper palette.
+- **Screen recording** — `Super+Shift+R` (toggle), files in `~/Videos`.
 - **dunst** — themed notifications.
 - **tmux** — themed status bar.
 - **MUSIC** — a terminal SoundCloud player (mpv + API), Russian and English search.
@@ -85,6 +89,9 @@ Log out and back in when finished.
 | `Print` / `Super+Shift+S` | region screenshot |
 | `Super+Shift+W` | re-theme from current wallpaper |
 | `Super+Shift+V` | cassette effect on/off |
+| `Super+Shift+R` | screen recording on/off |
+| `Super+L` | lock screen |
+| `Super+Esc` | power menu |
 | `Super+Space` | Openbox menu |
 | `Super+Q` / `Super+F` | close / maximize |
 
@@ -97,8 +104,9 @@ ember-music кино     # search immediately
 
 Controls: `/` search, `Enter` play, `Tab` switch **results/queue**,
 `a` add to queue, `A` add all results, `d` remove from queue,
-`s` save playlist, `l` load playlist, `space` pause, `n`/`p` next/prev,
-`←`/`→` seek, `+`/`-` volume, `r` reconnect, `q` quit.
+`u` load a SoundCloud user's likes, `s` save playlist, `l` load playlist,
+`space` pause, `n`/`p` next/prev, `←`/`→` seek (or click the progress bar),
+`+`/`-` volume, `r` reconnect, `q` quit.
 
 The queue persists between runs (`~/.config/ember/queue.json`),
 playlists live in `~/.config/ember/playlists.json`.

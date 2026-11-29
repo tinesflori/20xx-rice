@@ -40,9 +40,17 @@ if [ "$SKIP_PACKAGES" -eq 0 ]; then
         picom polybar rofi dunst maim slop xclip tmux \
         zsh zsh-autosuggestions zsh-syntax-highlighting \
         kitty gcc python-pillow python-gobject imagemagick mpv fastfetch \
-        xorg-xinput || warn "часть пакетов не установилась"
+        bat eza zoxide fzf cava xorg-xinput || warn "часть пакетов не установилась"
     sudo pacman -S --needed --noconfirm arc-gtk-theme-eos eos-qogir-icons 2>/dev/null \
         || warn "Arc/Qogir недоступны — тема GTK/иконки могут не собраться"
+    if ! command -v i3lock >/dev/null 2>&1; then
+        if command -v yay >/dev/null 2>&1; then
+            yay -S --needed --noconfirm i3lock-color >/dev/null 2>&1 \
+                || sudo pacman -S --needed --noconfirm i3lock >/dev/null 2>&1
+        else
+            sudo pacman -S --needed --noconfirm i3lock >/dev/null 2>&1
+        fi
+    fi
     ok "пакеты готовы"
 fi
 
@@ -93,7 +101,8 @@ say "Скрипты"
 mkdir -p "$H/.local/bin" "$H/.local/share/ember"
 for s in ember-theme ember-watch ember-music ember-taskbar ember-wallpaper \
          ember-shot ember-panel ember-brightness ember-http-bridge \
-         ember-cassette ember-cassette.py ember-cava; do
+         ember-cassette ember-cassette.py ember-cava \
+         ember-power ember-lock ember-record ember-updates ember-update-run; do
     install -Dm755 "$REPO/scripts/$s" "$H/.local/bin/$s"
 done
 install -Dm644 "$REPO/scripts/xwin.py"        "$H/.local/share/ember/xwin.py"

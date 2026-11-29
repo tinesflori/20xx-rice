@@ -277,6 +277,34 @@ class App:
         self.thread = threading.Thread(target=work, daemon=True)
         self.thread.start()
 
+    def load_likes(self, name):
+        def work():
+            try:
+                d = api("/search/users", q=name, limit=5)
+                users = d.get("collection", [])
+                if not users:
+                    self.status = "пользователь не найден"
+                    return
+                u = users[0]
+                likes = api(f"/users/{u['id']}/likes", limit=50)
+                out = []
+                for item in likes.get("collection", []):
+                    t = item.get("track")
+                    if not t or not t.get("id"):
+                        continue
+                    out.append({"id": t["id"], "title": t.get("title", "?"),
+                                "user": (t.get("user") or {}).get("username", ""),
+                                "ms": t.get("duration", 0), "raw": t})
+                self.results = out
+                self.sel["results"] = 0
+                self.off["results"] = 0
+                self.view = "results"
+                self.status = f"лайки {u.get('username', name)}: {len(out)}"
+            except Exception as e:
+                self.status = f"ошибка: {e}"
+        self.status = "загружаю лайки…"
+        threading.Thread(target=work, daemon=True).start()
+
     def add_to_queue(self, tracks, all_=False):
         if all_:
             items = [brief(t) for t in self.results]
@@ -429,7 +457,9 @@ class App:
             s.addstr(1, 1, ("поиск: " + self.query)[:w - 2])
             s.attroff(curses.color_pair(4))
 
-            if self.prompt in ("save", "load"):
+            if self.prompt == "likes":
+                hint = "ник SoundCloud: "
+            elif self.prompt in ("save", "load"):
                 hint = "имя плейлиста: "
                 s.attron(curses.color_pair(1))
                 s.addstr(2, 1, (hint + self.buf + "_")[:w - 2])
@@ -487,7 +517,7 @@ class App:
                      f"] {fmt(pos * 1000)}/{fmt(dur * 1000)} vol {int(vol)}%")
             s.attron(curses.color_pair(2))
             s.addstr(h - 1, 0,
-                     " / поиск · Tab вид · Enter · a + · d − · s save · l load · q "
+                     " / поиск · Tab · u лайки · Enter · a+ · d− · s/l · q "
                      [:w - 1])
             s.attroff(curses.color_pair(2))
         except curses.error:
@@ -504,6 +534,10 @@ class App:
         curses.init_pair(3, ACCENT, -1)
         curses.init_pair(4, ACCENT2, -1)
         self.scr.timeout(250)
+        try:
+            curses.mousemask(curses.ALL_MOUSE_EVENTS)
+        except Exception:
+            pass
 
         while True:
             self.draw()
@@ -522,6 +556,8 @@ class App:
                     if mode == "search" and name:
                         self.query = name
                         self.do_search(name)
+                    elif mode == "likes" and name:
+                        self.load_likes(name)
                     elif mode == "save" and name:
                         self.playlists[name] = [brief(t) for t in self.queue]
                         save_json(PLAYLISTS, self.playlists)
@@ -544,6 +580,20 @@ class App:
                     self.buf = self.buf[:-1]
                 elif isinstance(ch, str) and ch.isprintable():
                     self.buf += ch
+                continue
+
+            if ch == curses.KEY_MOUSE:
+                try:
+                    _id, mx, my, _z, bstate = curses.getmouse()
+                except curses.error:
+                    continue
+                h, w = self.scr.getmaxyx()
+                if my == h - 3 and (bstate & curses.BUTTON1_CLICKED):
+                    barw = max(10, w - 26)
+                    frac = max(0.0, min(1.0, (mx - 2) / barw))
+                    dur = self.mpv.prop("duration") or 0
+                    if dur:
+                        self.mpv.cmd("seek", frac * dur, "absolute")
                 continue
 
             if ch in ("q", "\x1b"):
@@ -576,6 +626,9 @@ class App:
                 self.add_to_queue(None, all_=True)
             elif ch == "d":
                 self.remove_selected()
+            elif ch == "u":
+                self.prompt = "likes"
+                self.buf = ""
             elif ch == "s":
                 self.prompt = "save"
                 self.buf = ""

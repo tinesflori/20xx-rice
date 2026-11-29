@@ -1,5 +1,5 @@
 @polybar ember
+@dunst
 @pcmanfm --desktop --profile LXDE
-@xscreensaver -no-splash
 @picom --config @HOME@/.config/picom/picom.conf
 @@HOME@/.local/bin/ember-watch

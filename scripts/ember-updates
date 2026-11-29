@@ -1,0 +1,11 @@
+#!/bin/bash
+# ember-updates — счётчик доступных обновлений для polybar
+export PATH=/usr/bin:/bin
+if command -v checkupdates >/dev/null 2>&1; then
+    n=$(checkupdates 2>/dev/null | wc -l)
+else
+    n=$(pacman -Qu 2>/dev/null | wc -l)
+fi
+if [ "$n" -gt 0 ]; then
+    printf 'UPD %s' "$n"
+fi

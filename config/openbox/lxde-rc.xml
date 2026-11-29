@@ -353,6 +353,15 @@
   <keybind key="W-S-v">
     <action name="Execute"><command>@HOME@/.local/bin/ember-cassette toggle</command></action>
   </keybind>
+  <keybind key="W-Escape">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-power</command></action>
+  </keybind>
+  <keybind key="W-S-r">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-record</command></action>
+  </keybind>
+  <keybind key="W-l">
+    <action name="Execute"><command>@HOME@/.local/bin/ember-lock</command></action>
+  </keybind>
   <!-- ===== /Ember ===== -->
 
 </keyboard>
