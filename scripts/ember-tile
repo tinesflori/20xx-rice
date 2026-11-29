@@ -257,8 +257,12 @@ def main():
         print("ember-tile: не удалось определить мониторы (xrandr)")
         return 1
     wa = workarea()
-    max_y = max(m["y"] + m["h"] for m in mons)
-    panel = max(0, max_y - wa[3]) if wa and wa[1] == 0 else 0
+    screen_h = max(m["y"] + m["h"] for m in mons)
+    top_panel = bot_panel = 0
+    if wa:
+        # панель может быть сверху или снизу — берём отступы из рабочей области
+        top_panel = max(0, wa[1])
+        bot_panel = max(0, screen_h - wa[1] - wa[3])
 
     wins = parse_windows(current_desktop())
     if only_terminals:
@@ -286,9 +290,11 @@ def main():
         if not group:
             continue
         group.sort(key=lambda w: (outer_rect(w)[1], outer_rect(w)[0], w["id"]))
-        area = (m["x"] + GAP, m["y"] + GAP,
+        it = top_panel if m["primary"] else 0
+        ib = bot_panel if m["primary"] else 0
+        area = (m["x"] + GAP, m["y"] + GAP + it,
                 m["w"] - 2 * GAP,
-                m["h"] - 2 * GAP - (panel if m["primary"] else 0))
+                m["h"] - 2 * GAP - it - ib)
         if area[2] < 100 or area[3] < 100:
             continue
         for win, X, Y, W, H in layout(group, area, GAP):
