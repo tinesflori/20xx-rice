@@ -17,8 +17,10 @@ else
     [ -z "$SIZE" ] && SIZE=$(xrandr --current 2>/dev/null \
         | awk '/ connected primary/{print $3; exit}' | cut -d+ -f1)
     [ -z "$SIZE" ] && SIZE=1920x1080
+    # дисплей берём из окружения (обычно :0), иначе :0.0
+    DISP="${DISPLAY:-:0}"
     ffmpeg -y -loglevel error -f x11grab -video_size "$SIZE" -framerate 20 \
-        -i :0.0+0,0 -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p \
+        -i "${DISP}+0,0" -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p \
         "$FILE" >/dev/null 2>&1 &
     echo $! > "$PIDFILE"
     notify-send -a 20XX -i media-record "Идёт запись" "$(basename "$FILE")"

@@ -469,8 +469,8 @@ def apply_icons_pixel(p):
     src_root = "/usr/share/icons/Qogir-Dark"
     dst_root = f"{HOME}/.icons/Qogir-Dark"
     if not os.path.isdir(dst_root):
-        subprocess.run([sys.executable, f"{HOME}/.local/share/ember/build-icons.py"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run_soft([sys.executable, f"{HOME}/.local/share/ember/build-icons.py"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
     colors = {"a": p["accent"], "a2": p["accent2"], "ad": p["accent_dark"]}
     name_re = re.compile(
         r"^(folder.*|user-home.*|user-desktop.*|user-trash.*|drive-.*"
@@ -506,8 +506,8 @@ def apply_icons(p):
     src_root = "/usr/share/icons/Qogir-Dark"
     dst_root = f"{HOME}/.icons/Qogir-Dark"
     if not os.path.isdir(dst_root):
-        subprocess.run([sys.executable, f"{HOME}/.local/share/ember/build-icons.py"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run_soft([sys.executable, f"{HOME}/.local/share/ember/build-icons.py"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
     imap = {
         "#6ba4e7": p["accent"],
         "#5294e2": p["accent2"],
@@ -595,6 +595,14 @@ def update_panel_conf(p):
     open(path, "w", encoding="utf-8").write(s)
 
 
+def run_soft(cmd, **kw):
+    """subprocess.run, который не роняет тему при таймауте/отсутствии команды."""
+    try:
+        return subprocess.run(cmd, **kw)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def current_wallpaper():
     try:
         for line in open(PCMANFM_CONF, encoding="utf-8"):
@@ -606,36 +614,36 @@ def current_wallpaper():
 
 
 def reload_ui(restart_panel=True):
-    subprocess.run(["openbox", "--reconfigure"], env=DISPLAY_ENV,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run_soft(["openbox", "--reconfigure"], env=DISPLAY_ENV,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     # перезапуск pcmanfm — чтобы обновились иконки рабочего стола
-    subprocess.run(["pkill", "-x", "pcmanfm"],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run_soft(["pkill", "-x", "pcmanfm"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
     time.sleep(0.5)
     subprocess.Popen(["pcmanfm", "--desktop", "--profile", "LXDE"],
                      env=DISPLAY_ENV, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
-    use_polybar = subprocess.run(["pgrep", "-x", "polybar"],
-                                 stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL).returncode == 0
+    pg = run_soft(["pgrep", "-x", "polybar"],
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    use_polybar = bool(pg and pg.returncode == 0)
     if use_polybar:
-        subprocess.run(["pkill", "-x", "polybar"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run_soft(["pkill", "-x", "polybar"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
         time.sleep(0.4)
         subprocess.Popen(["polybar", "ember"], env=DISPLAY_ENV,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
         time.sleep(0.4)
     elif restart_panel:
-        subprocess.run(["pkill", "-x", "lxpanel"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run_soft(["pkill", "-x", "lxpanel"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
         time.sleep(0.7)
         subprocess.Popen(["lxpanel", "--profile", "LXDE"], env=DISPLAY_ENV,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
         time.sleep(0.7)
-    subprocess.run(["pcmanfm", "--reconfigure"], env=DISPLAY_ENV,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run_soft(["pcmanfm", "--reconfigure"], env=DISPLAY_ENV,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
 
 
 def main():
@@ -682,8 +690,9 @@ def main():
 
     # ---- обои ----
     if not args.keep_wallpaper:
-        subprocess.run(["pcmanfm", f"--set-wallpaper={wall}", "--wallpaper-mode=crop"],
-                       env=DISPLAY_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run_soft(["pcmanfm", f"--set-wallpaper={wall}", "--wallpaper-mode=crop"],
+                       env=DISPLAY_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=10)
 
     # цвет подписей на рабочем столе
     try:

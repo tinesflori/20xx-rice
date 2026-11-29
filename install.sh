@@ -14,14 +14,16 @@ WITH_ZAPRET=0
 SKIP_PACKAGES=0
 SET_SHELL=0
 WITH_ANIM=0
+PLAYER_BUILD=0
 for a in "$@"; do
     case "$a" in
         --with-zapret)   WITH_ZAPRET=1 ;;
         --skip-packages) SKIP_PACKAGES=1 ;;
+        --build-player) PLAYER_BUILD=1 ;;
         --set-shell)     SET_SHELL=1 ;;
         --with-animations) WITH_ANIM=1 ;;
         -h|--help)
-            echo "usage: ./install.sh [--with-zapret] [--set-shell] [--skip-packages] [--with-animations]"
+            echo "usage: ./install.sh [--with-zapret] [--set-shell] [--skip-packages] [--with-animations] [--build-player]"
             exit 0 ;;
     esac
 done
@@ -121,18 +123,39 @@ ok "скрипты установлены"
 # ───────── плеер MUSIC (Rust, Python как запасной) ─────────
 say "Плеер MUSIC"
 install -Dm755 "$REPO/scripts/ember-music.py" "$H/.local/bin/ember-music.py"
-export PATH="$H/.cargo/bin:$PATH"
-CARGO="$(command -v cargo 2>/dev/null || true)"
-if [ -n "$CARGO" ]; then
-    if ( cd "$REPO/src/music" && "$CARGO" build --release ) >/dev/null 2>&1; then
-        install -Dm755 "$REPO/src/music/target/release/ember-music" "$H/.local/bin/ember-music"
-        ok "плеер собран из Rust"
+PLAYER_OK=0
+PLAYER_URL="https://github.com/tinesflori/20xx-rice/releases/latest/download/ember-music-linux-x86_64"
+
+# 1) готовый статический бинарник (не нужен Rust и glibc)
+if [ "$PLAYER_BUILD" -eq 0 ] && [ "$(uname -m)" = "x86_64" ] && command -v curl >/dev/null 2>&1; then
+    TMPBIN=$(mktemp)
+    chmod +x "$TMPBIN" 2>/dev/null || true
+    if curl -fsSL --retry 2 --max-time 90 -o "$TMPBIN" "$PLAYER_URL" 2>/dev/null \
+        && head -c 4 "$TMPBIN" | grep -q ELF \
+        && timeout 10 "$TMPBIN" --version >/dev/null 2>&1; then
+        install -Dm755 "$TMPBIN" "$H/.local/bin/ember-music"
+        PLAYER_OK=1
+        ok "плеер: готовый статический бинарник"
     else
-        warn "Rust-сборка не удалась — ставлю Python-версию"
-        install -Dm755 "$REPO/scripts/ember-music.py" "$H/.local/bin/ember-music"
+        warn "готовый бинарник не скачался — пробую собрать из исходников"
     fi
-else
-    warn "нет cargo — ставлю Python-версию (Rust-версия заметно быстрее)"
+    rm -f "$TMPBIN"
+fi
+
+# 2) локальная сборка
+if [ "$PLAYER_OK" -eq 0 ]; then
+    export PATH="$H/.cargo/bin:$PATH"
+    CARGO="$(command -v cargo 2>/dev/null || true)"
+    if [ -n "$CARGO" ] && ( cd "$REPO/src/music" && "$CARGO" build --release ) >/dev/null 2>&1; then
+        install -Dm755 "$REPO/src/music/target/release/ember-music" "$H/.local/bin/ember-music"
+        PLAYER_OK=1
+        ok "плеер собран из Rust"
+    fi
+fi
+
+# 3) запасной вариант
+if [ "$PLAYER_OK" -eq 0 ]; then
+    warn "нет бинарника и cargo — ставлю Python-версию (медленнее)"
     install -Dm755 "$REPO/scripts/ember-music.py" "$H/.local/bin/ember-music"
 fi
 
@@ -140,9 +163,19 @@ fi
 say "Шрифты"
 FDIR="$H/.local/share/fonts/pixel"
 mkdir -p "$FDIR"
-curl -sL --max-time 60 -o "$FDIR/DotGothic16-Regular.ttf" \
-    https://github.com/google/fonts/raw/main/ofl/dotgothic16/DotGothic16-Regular.ttf \
-    || warn "DotGothic16 не скачался"
+DG_OK=0
+for u in \
+    "https://github.com/google/fonts/raw/main/ofl/dotgothic16/DotGothic16-Regular.ttf" \
+    "https://raw.githubusercontent.com/google/fonts/main/ofl/dotgothic16/DotGothic16-Regular.ttf" \
+    "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/dotgothic16/DotGothic16-Regular.ttf"; do
+    curl -sL --retry 2 --max-time 60 -o "$FDIR/DotGothic16-Regular.ttf" "$u" 2>/dev/null || true
+    if [ -s "$FDIR/DotGothic16-Regular.ttf" ] && \
+        [ "$(stat -c%s "$FDIR/DotGothic16-Regular.ttf" 2>/dev/null || echo 0)" -gt 100000 ]; then
+        DG_OK=1
+        break
+    fi
+done
+[ "$DG_OK" -eq 1 ] || warn "DotGothic16 не скачался — останется системный шрифт"
 if [ ! -f "$FDIR/JetBrainsMono-Regular.ttf" ]; then
     TMP=$(mktemp -d)
     if curl -sL --max-time 90 -o "$TMP/jbm.zip" \

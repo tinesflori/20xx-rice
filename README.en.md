@@ -87,6 +87,7 @@ Options:
 | `--set-shell` | make zsh the login shell |
 | `--with-animations` | build picom with window animations (pijulius branch) |
 | `--skip-packages` | do not touch pacman |
+| `--build-player` | build the player from source instead of downloading the binary |
 
 ### Prebuilt player binary
 

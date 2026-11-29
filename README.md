@@ -49,8 +49,9 @@ zsh с автодополнением, TUI-плеер SoundCloud.
 - Для темы GTK нужен `Arc-Dark` (`arc-gtk-theme-eos` в EndeavourOS,
   `arc-gtk-theme` в AUR)
 - Для иконок — `Qogir-Dark` (`eos-qogir-icons` в EndeavourOS)
-- Для плеера — `rust` (`cargo`). Без него установщик поставит Python-версию
-  (`ember-music.py`), она работает так же, но медленнее.
+- Rust для плеера не обязателен: установщик скачивает готовый статический
+  бинарник из Releases. Если сети нет — соберёт локально (нужен `cargo`), в
+  крайнем случае поставит Python-версию (`ember-music.py`).
 
 ## Шрифты
 
@@ -87,6 +88,7 @@ cd ~/20xx-rice
 | `--set-shell` | делает zsh основной оболочкой |
 | `--with-animations` | собирает picom с анимациями окон (ветка pijulius) |
 | `--skip-packages` | не трогать pacman (если всё уже стоит) |
+| `--build-player` | собрать плеер из исходников вместо скачивания бинарника |
 
 ### Готовый бинарник плеера
 
