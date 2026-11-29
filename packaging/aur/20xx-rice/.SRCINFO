@@ -1,6 +1,6 @@
 pkgbase = 20xx-rice
 	pkgdesc = Dark-red pixel rice for Arch/EndeavourOS: dynamic theming, polybar, rofi, zsh, SoundCloud TUI
-	pkgver = 1.2.0
+	pkgver = 1.3.0
 	pkgrel = 1
 	url = https://github.com/tinesflori/20xx-rice
 	arch = any
@@ -37,9 +37,9 @@ pkgbase = 20xx-rice
 	optdepends = i3lock-color: экран блокировки в палитре
 	optdepends = rust: собрать Rust-версию плеера
 	optdepends = yay: установка AUR-зависимостей
-	source = 20xx-rice-1.2.0.tar.gz::https://github.com/tinesflori/20xx-rice/archive/refs/tags/v1.2.0.tar.gz
+	source = 20xx-rice-1.3.0.tar.gz::https://github.com/tinesflori/20xx-rice/archive/refs/tags/v1.3.0.tar.gz
 	source = 20xx-rice-install
-	sha256sums = eb38b45eac884a367d2ee72989bfbb1dc7881905ed5f1da2ed533ba36bc1f3e2
+	sha256sums = 6d2ae4625aa261cda27b822e2efbd7f83a3cb32901765a89099b420bbeda9ac2
 	sha256sums = 0baea004f24bdbd78ee96862afe76b15758f6ba3b96d9ed34830b04fce351e1a
 
 pkgname = 20xx-rice
