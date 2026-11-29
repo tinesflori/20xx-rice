@@ -102,7 +102,8 @@ mkdir -p "$H/.local/bin" "$H/.local/share/ember"
 for s in ember-theme ember-watch ember-taskbar ember-wallpaper \
          ember-shot ember-panel ember-brightness ember-http-bridge \
          ember-cassette ember-cassette.py ember-cava \
-         ember-power ember-lock ember-record ember-updates ember-update-run; do
+         ember-power ember-lock ember-record ember-updates ember-update-run \
+         ember-battery ember-net; do
     install -Dm755 "$REPO/scripts/$s" "$H/.local/bin/$s"
 done
 install -Dm644 "$REPO/scripts/xwin.py"        "$H/.local/share/ember/xwin.py"

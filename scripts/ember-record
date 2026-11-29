@@ -12,7 +12,12 @@ if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     notify-send -a 20XX -i media-record "Запись остановлена" "${LAST:-готово}"
 else
     FILE="$OUTDIR/rec-$(date +%Y%m%d-%H%M%S).mp4"
-    ffmpeg -y -loglevel error -f x11grab -video_size 1366x768 -framerate 20 \
+    # разрешение берём у текущего X-экрана, а не из константы
+    SIZE=$(xdpyinfo 2>/dev/null | awk '/dimensions:/{print $2; exit}')
+    [ -z "$SIZE" ] && SIZE=$(xrandr --current 2>/dev/null \
+        | awk '/ connected primary/{print $3; exit}' | cut -d+ -f1)
+    [ -z "$SIZE" ] && SIZE=1920x1080
+    ffmpeg -y -loglevel error -f x11grab -video_size "$SIZE" -framerate 20 \
         -i :0.0+0,0 -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p \
         "$FILE" >/dev/null 2>&1 &
     echo $! > "$PIDFILE"

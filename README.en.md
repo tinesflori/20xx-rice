@@ -18,7 +18,7 @@ zsh with autosuggestions, and a SoundCloud TUI player.
 - **Pixel icons** — folders, drives and trash are regenerated as 8-bit SVG and
   tinted with the current palette.
 - **polybar** — workspaces, clickable window list, cava equalizer, CPU/RAM,
-  battery, volume, network, update counter, clock.
+  battery (if present), volume, network, update counter, clock.
 - **Window animations** — soft open/close and workspace transitions
   (requires the picom animations fork, flag `--with-animations`).
 - **Cassette effect** — VHS overlay with scanlines, grain and a tracking band,
@@ -94,6 +94,18 @@ chmod +x ~/.local/bin/ember-music
 
 You still need `mpv` for playback (`sudo pacman -S mpv` or your distro package).
 Album art uses the kitty graphics protocol.
+
+### Desktops and other resolutions
+
+The theme is not laptop-only:
+
+- no battery — the `BAT` module simply disappears from the panel;
+- the network module follows the default route, so Ethernet and Wi-Fi both work
+  (no hardcoded `wlan0`);
+- wallpaper and screen recording adapt to the current resolution;
+- brightness: sysfs backlight first, otherwise `xrandr` on the active output;
+  if neither exists, the hotkey does nothing quietly;
+- the panel starts on the primary monitor (or the first connected one).
 
 Log out and back in when finished.
 

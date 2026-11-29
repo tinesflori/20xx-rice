@@ -1,0 +1,19 @@
+#!/bin/bash
+# ember-net — IP активного интерфейса для polybar (wifi или ethernet).
+# Интерфейс не хардкодится: берём тот, через который идёт default route.
+export PATH=/usr/bin:/bin
+ifc=$(ip route show default 2>/dev/null | awk '{print $5; exit}')
+if [ -z "$ifc" ]; then
+    ifc=$(ip -4 route show default 2>/dev/null | awk '{print $5; exit}')
+fi
+if [ -z "$ifc" ]; then
+    printf 'offline'
+    exit 0
+fi
+ip4=$(ip -4 -o addr show dev "$ifc" scope global 2>/dev/null \
+    | awk '{print $4}' | cut -d/ -f1 | head -1)
+if [ -n "$ip4" ]; then
+    printf '%s' "$ip4"
+else
+    printf 'offline'
+fi

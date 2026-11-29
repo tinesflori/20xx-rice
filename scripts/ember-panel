@@ -3,5 +3,9 @@
 pkill -x polybar 2>/dev/null
 sleep 0.3
 if [ "$1" != "stop" ]; then
+    # монитор: основной, иначе первый подключённый (десктоп/ноутбук/несколько экранов)
+    mon=$(xrandr --query 2>/dev/null | awk '/ connected primary/{print $1; exit}')
+    [ -z "$mon" ] && mon=$(xrandr --query 2>/dev/null | awk '/ connected/{print $1; exit}')
+    [ -n "$mon" ] && export MONITOR="$mon"
     setsid polybar ember >/dev/null 2>&1 &
 fi

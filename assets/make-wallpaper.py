@@ -4,10 +4,40 @@
 под палитру 20XX. Кладёт результат в ~/.wallpapers/ember.png
 """
 import os
+import re
+import subprocess
+
 from PIL import Image, ImageDraw, ImageFilter
 
-W, H = 1366, 768
-OUT = os.path.expanduser("~/.wallpapers")
+OUT = os.environ.get("EMBER_WALL_OUT", os.path.expanduser("~/.wallpapers"))
+
+
+def screen_size():
+    """Разрешение текущего экрана; env — для тестов и headless-установки."""
+    env = os.environ.get("EMBER_WALL_SIZE", "")
+    m = re.match(r"(\d+)x(\d+)", env)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    for cmd in (["xdpyinfo"], ["xrandr", "--current"]):
+        try:
+            out = subprocess.check_output(cmd, text=True,
+                                          stderr=subprocess.DEVNULL, timeout=5)
+        except Exception:
+            continue
+        m = re.search(r"dimensions:\s+(\d+)x(\d+)", out)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        m = re.search(r" connected primary (\d+)x(\d+)", out)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        m = re.search(r" connected (\d+)x(\d+)", out)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    return 1920, 1080
+
+
+W, H = screen_size()
+S = W / 1366.0  # масштаб элементов под ширину экрана
 
 BG_TOP = (12, 7, 8)
 BG_BOT = (30, 17, 20)
@@ -40,24 +70,26 @@ def main():
 
     glow = Image.new("RGB", (W, H), (0, 0, 0))
     gd = ImageDraw.Draw(glow)
-    blob(gd, W * 0.70, H * 0.62, 430, RED, max_a=232, power=2.4)
-    blob(gd, W * 0.70, H * 0.62, 700, DEEP, max_a=170, power=1.2)
-    blob(gd, W * 0.08, H * 0.95, 380, DEEP, max_a=120, power=1.4)
-    glow = glow.filter(ImageFilter.GaussianBlur(150))
+    blob(gd, W * 0.70, H * 0.62, 430 * S, RED, max_a=232, power=2.4)
+    blob(gd, W * 0.70, H * 0.62, 700 * S, DEEP, max_a=170, power=1.2)
+    blob(gd, W * 0.08, H * 0.95, 380 * S, DEEP, max_a=120, power=1.4)
+    glow = glow.filter(ImageFilter.GaussianBlur(int(150 * S)))
     img = Image.blend(base, glow, 0.82)
 
     rings = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     rd = ImageDraw.Draw(rings)
     cx, cy = W * 0.70, H * 0.62
     for r, a in [(150, 95), (196, 70), (248, 48), (306, 32), (372, 20), (448, 12)]:
-        rd.ellipse([cx - r, cy - r, cx + r, cy + r], outline=RED_HI + (a,), width=1)
+        rr = r * S
+        rd.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=RED_HI + (a,), width=1)
     for r, a in [(3, 255), (7, 120), (14, 45)]:
+        r = r * S
         rd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=RED_HI + (a,))
     img = Image.alpha_composite(img.convert("RGBA"), rings).convert("RGB")
 
     vig = Image.new("L", (W, H), 0)
     ImageDraw.Draw(vig).ellipse([-W * 0.18, -H * 0.30, W * 1.18, H * 1.30], fill=255)
-    vig = vig.filter(ImageFilter.GaussianBlur(180))
+    vig = vig.filter(ImageFilter.GaussianBlur(int(180 * S)))
     img = Image.composite(img, Image.new("RGB", (W, H), (4, 2, 3)), vig)
 
     noise = Image.effect_noise((W, H), 10).convert("L")
