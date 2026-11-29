@@ -93,7 +93,7 @@ put "$REPO/config/lxsession/autostart"    "$H/.config/lxsession/LXDE/autostart"
 put "$REPO/config/gtk/gtk-3.0/gtk.css"    "$H/.config/gtk-3.0/gtk.css"
 put "$REPO/config/gtk/gtk-4.0/gtk.css"    "$H/.config/gtk-4.0/gtk.css"
 put "$REPO/config/fastfetch/config.jsonc" "$H/.config/fastfetch/config.jsonc"
-put "$REPO/config/tmux/tmux.conf"         "$H/.tmux.conf"
+put "$REPO/config/tmux/.tmux.conf"         "$H/.tmux.conf"
 ok "конфиги установлены"
 
 # ───────── скрипты ─────────
@@ -119,8 +119,10 @@ ok "скрипты установлены"
 # ───────── плеер MUSIC (Rust, Python как запасной) ─────────
 say "Плеер MUSIC"
 install -Dm755 "$REPO/scripts/ember-music.py" "$H/.local/bin/ember-music.py"
-if command -v cargo >/dev/null 2>&1; then
-    if ( cd "$REPO/src/music" && cargo build --release ) >/dev/null 2>&1; then
+export PATH="$H/.cargo/bin:$PATH"
+CARGO="$(command -v cargo 2>/dev/null || true)"
+if [ -n "$CARGO" ]; then
+    if ( cd "$REPO/src/music" && "$CARGO" build --release ) >/dev/null 2>&1; then
         install -Dm755 "$REPO/src/music/target/release/ember-music" "$H/.local/bin/ember-music"
         ok "плеер собран из Rust"
     else
@@ -196,7 +198,7 @@ cp -n "$REPO"/assets/openbox/*.xbm "$H/.themes/20XX/openbox-3/" 2>/dev/null || t
 # ───────── обои и применение ─────────
 say "Обои и тема"
 python3 "$REPO/assets/make-wallpaper.py" || warn "обои не сгенерировались"
-"$H/.local/bin/ember-theme" || warn "тема не применилась"
+"$H/.local/bin/ember-theme" "$H/.wallpapers/ember.png" || warn "тема не применилась"
 
 # ───────── systemd ─────────
 say "Службы"
