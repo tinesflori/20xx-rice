@@ -40,7 +40,7 @@ if [ "$SKIP_PACKAGES" -eq 0 ]; then
         picom polybar rofi dunst maim slop xclip tmux \
         zsh zsh-autosuggestions zsh-syntax-highlighting \
         kitty gcc python-pillow python-gobject imagemagick mpv fastfetch \
-        bat eza zoxide fzf cava xorg-xinput || warn "часть пакетов не установилась"
+        bat eza zoxide fzf cava xorg-xinput xorg-xdpyinfo || warn "часть пакетов не установилась"
     sudo pacman -S --needed --noconfirm arc-gtk-theme-eos eos-qogir-icons 2>/dev/null \
         || warn "Arc/Qogir недоступны — тема GTK/иконки могут не собраться"
     if ! command -v i3lock >/dev/null 2>&1; then
@@ -103,10 +103,11 @@ for s in ember-theme ember-watch ember-taskbar ember-wallpaper \
          ember-shot ember-panel ember-brightness ember-http-bridge \
          ember-cassette ember-cassette.py ember-cava \
          ember-power ember-lock ember-record ember-updates ember-update-run \
-         ember-battery ember-net; do
+         ember-battery ember-net ember-check; do
     install -Dm755 "$REPO/scripts/$s" "$H/.local/bin/$s"
 done
 install -Dm644 "$REPO/scripts/xwin.py"        "$H/.local/share/ember/xwin.py"
+install -Dm644 "$REPO/assets/make-wallpaper.py" "$H/.local/share/ember/make-wallpaper.py"
 install -Dm644 "$REPO/scripts/build-icons.py" "$H/.local/share/ember/build-icons.py"
 install -Dm644 "$REPO/scripts/set-desktop.py" "$H/.local/share/ember/set-desktop.py"
 install -Dm644 "$REPO/scripts/build-gtk-theme.py" "$H/.local/share/ember/build-gtk-theme.py"

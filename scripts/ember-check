@@ -1,0 +1,157 @@
+#!/bin/bash
+# ember-check — быстрая диагностика установки 20XX rice.
+# Ничего не меняет: только читает конфиги и запускает безопасные проверки.
+export PATH=/usr/local/bin:/usr/bin:/bin
+H="$HOME"
+ok=0
+warn=0
+fail=0
+
+pass() { printf ' \033[38;5;108m✓\033[0m %s\n' "$1"; ok=$((ok + 1)); }
+warn() { printf ' \033[38;5;179m!\033[0m %s\n' "$1"; warn=$((warn + 1)); }
+bad() { printf ' \033[38;5;203m✗\033[0m %s\n' "$1"; fail=$((fail + 1)); }
+
+echo
+printf ' \033[38;5;167m20XX\033[0m проверка установки\n'
+echo " ─────────────────────────────────────"
+
+# ── синтаксис скриптов ──
+syn_bad=""
+for f in "$H/.local/bin"/ember-*; do
+    [ -f "$f" ] || continue
+    head -c 2 "$f" 2>/dev/null | grep -q '#!' || continue
+    first=$(head -1 "$f" 2>/dev/null)
+    case "$first" in
+        *bash*) bash -n "$f" 2>/dev/null || syn_bad="$syn_bad $(basename "$f")" ;;
+        *python*) python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" 2>/dev/null \
+            || syn_bad="$syn_bad $(basename "$f")" ;;
+    esac
+done
+if [ -z "$syn_bad" ]; then
+    pass "синтаксис скриптов в порядке"
+else
+    bad "синтаксис сломан:$syn_bad"
+fi
+
+# ── нужные команды ──
+missing=""
+for c in polybar rofi picom kitty mpv cava dunst pcmanfm openbox python3 ffmpeg \
+         xrandr xprop xdpyinfo notify-send; do
+    command -v "$c" >/dev/null 2>&1 || missing="$missing $c"
+done
+if [ -z "$missing" ]; then
+    pass "все нужные команды на месте"
+else
+    bad "не найдены команды:$missing"
+fi
+command -v magick >/dev/null 2>&1 || warn "нет ImageMagick (magick) — тема без реколора иконок"
+
+# ── X / панель ──
+if [ -z "$DISPLAY" ]; then
+    warn "DISPLAY не задан — проверки рабочего стола пропущены"
+else
+    size=$(xdpyinfo 2>/dev/null | awk '/dimensions:/{print $2; exit}')
+    [ -n "$size" ] && pass "X-экран: $size" || bad "X не отвечает на $DISPLAY"
+    if pgrep -x polybar >/dev/null 2>&1; then
+        pass "polybar запущен"
+    else
+        warn "polybar не запущен (запусти: ember-panel)"
+    fi
+    if xprop -root _NET_CURRENT_DESKTOP >/dev/null 2>&1; then
+        pass "Openbox/EWMH отвечает"
+    else
+        warn "нет EWMH — Openbox не запущен?"
+    fi
+fi
+
+# ── модули панели ──
+bat=$("$H/.local/bin/ember-battery" 2>/dev/null)
+if [ -n "$bat" ]; then
+    pass "батарея: $bat"
+else
+    pass "батареи нет — модуль корректно скрыт (норма для ПК)"
+fi
+net=$("$H/.local/bin/ember-net" 2>/dev/null)
+case "$net" in
+    "" | offline) warn "сеть: нет адреса (offline)" ;;
+    *) pass "сеть: $net" ;;
+esac
+
+# ── конфиги Openbox ──
+for f in "$H/.config/openbox/lxde-rc.xml" "$H/.config/openbox/menu.xml"; do
+    if python3 -c 'import sys,xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' "$f" 2>/dev/null; then
+        pass "XML: $(basename "$f")"
+    else
+        bad "XML сломан: $f"
+    fi
+done
+
+# ── тема и обои ──
+state="$H/.config/ember/state.json"
+if [ -r "$state" ]; then
+    wall=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("wallpaper",""))' "$state" 2>/dev/null)
+    if [ -n "$wall" ] && [ -f "$wall" ]; then
+        pass "обои: $(basename "$wall")"
+    else
+        bad "файл обоев не найден: ${wall:-пусто}"
+    fi
+else
+    warn "нет state.json — тема ещё не применялась"
+fi
+[ -f "$H/.config/polybar/colors.ini" ] && pass "палитра polybar есть" \
+    || bad "нет ~/.config/polybar/colors.ini"
+
+# ── плеер ──
+if [ -x "$H/.local/bin/ember-music" ]; then
+    if head -c 4 "$H/.local/bin/ember-music" 2>/dev/null | grep -q ELF; then
+        pass "плеер: нативный бинарник"
+    else
+        pass "плеер: Python-версия"
+    fi
+else
+    bad "нет ~/.local/bin/ember-music"
+fi
+command -v mpv >/dev/null 2>&1 && pass "mpv для звука есть" || bad "нет mpv — плеер не заиграет"
+
+# ── кассета и запись ──
+frames=0
+for i in 0 1 2 3; do
+    [ -f "$H/.local/share/ember/cassette/frame$i.png" ] && frames=$((frames + 1))
+done
+[ "$frames" -eq 4 ] && pass "кадры кассеты на месте" \
+    || warn "кадров кассеты: $frames/4 (запусти установщик)"
+
+# ── генератор обоев ──
+gen=""
+[ -f "$H/.local/share/ember/make-wallpaper.py" ] && gen="$H/.local/share/ember/make-wallpaper.py"
+[ -z "$gen" ] && [ -f "$H/20xx-rice/assets/make-wallpaper.py" ] && gen="$H/20xx-rice/assets/make-wallpaper.py"
+if [ -n "$gen" ]; then
+    tmp=$(mktemp -d)
+    if EMBER_WALL_OUT="$tmp" EMBER_WALL_SIZE=800x600 python3 "$gen" >/dev/null 2>&1 \
+        && [ -s "$tmp/ember.png" ]; then
+        pass "генератор обоев работает"
+    else
+        bad "генератор обоев не отработал"
+    fi
+    rm -rf "$tmp"
+else
+    warn "не найден make-wallpaper.py — проверка обоев пропущена"
+fi
+
+# ── старые жёсткие привязки ──
+if grep -Eq 'interface = wlan0|type = internal/battery|monitor = LVDS' \
+    "$H/.config/polybar/config.ini" 2>/dev/null; then
+    warn "в polybar остались привязки к ноутбуку (wlan0/BAT0/LVDS) — переустанови конфиг"
+else
+    pass "панель без ноутбучных привязок"
+fi
+other=$(grep -rh "/home/" "$H/.config/openbox" "$H/.config/lxsession" 2>/dev/null \
+    | grep -v "$H/" | head -1)
+if [ -n "$other" ]; then
+    warn "в конфигах есть чужие абсолютные пути — переустанови конфиги"
+fi
+
+echo " ─────────────────────────────────────"
+printf ' Итого: \033[38;5;108m%d ок\033[0m, \033[38;5;179m%d предупр.\033[0m, \033[38;5;203m%d ошибок\033[0m\n\n' \
+    "$ok" "$warn" "$fail"
+[ "$fail" -eq 0 ]

@@ -109,6 +109,35 @@ The theme is not laptop-only:
 
 Log out and back in when finished.
 
+## Checkup
+
+After installation (and after tweaking configs) run:
+
+```bash
+ember-check
+```
+
+It changes nothing, just prints `✓` / `!` / `✗` for:
+
+- syntax of every installed script (bash and python);
+- required commands (polybar, picom, mpv, cava, ffmpeg, xrandr…);
+- X session, resolution, whether polybar is running and Openbox responds;
+- panel modules: battery (or its absence) and IP address;
+- Openbox XML configs, wallpaper and palette;
+- the player (native binary or Python) and mpv;
+- cassette frames and the wallpaper generator;
+- leftover laptop assumptions (`wlan0`, `BAT0`, `LVDS`) and foreign absolute paths.
+
+Manual equivalents:
+
+```bash
+bash -n ~/.local/bin/ember-*          # bash scripts
+head -c2 ~/.local/bin/ember-* | grep -q '#!'  # skip python/ELF
+~/.local/bin/ember-battery            # empty on desktops
+~/.local/bin/ember-net                # IP or offline
+command -v shellcheck && shellcheck ~/.local/bin/ember-panel
+```
+
 ## Keybindings
 
 | Keys | Action |
