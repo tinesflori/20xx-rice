@@ -1920,6 +1920,43 @@ fn setup_console() {
     }
 }
 
+#[cfg(unix)]
+fn maybe_reexec_in_kitty() -> bool {
+    use std::io::IsTerminal;
+    if env::var("EMBER_KITTY_REEXEC").is_ok() {
+        return false;
+    }
+    let term = env::var("TERM").unwrap_or_default();
+    let in_kitty = env::var("KITTY_WINDOW_ID").is_ok() || term.contains("kitty");
+    let tty = std::io::stdout().is_terminal();
+    // нормальный терминал — работаем как есть
+    if in_kitty || (tty && !term.starts_with("xterm")) {
+        return false;
+    }
+    // xterm с шрифтом без кириллицы или запуск вообще без терминала
+    let kitty = env::var("EMBER_KITTY_BIN").unwrap_or_else(|_| "kitty".to_string());
+    if Command::new(&kitty).arg("--version").output().is_err() {
+        return false;
+    }
+    let Ok(exe) = env::current_exe() else {
+        return false;
+    };
+    let mut cmd = Command::new(&kitty);
+    cmd.arg("--class=music")
+        .arg("-T")
+        .arg("music")
+        .arg("-e")
+        .arg(exe);
+    for a in env::args().skip(1) {
+        cmd.arg(a);
+    }
+    cmd.env("EMBER_KITTY_REEXEC", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.spawn().is_ok()
+}
+
 fn main() -> io::Result<()> {
     #[cfg(windows)]
     setup_console();
@@ -1943,6 +1980,11 @@ fn main() -> io::Result<()> {
             std::process::exit(1);
         }
     }
+    #[cfg(unix)]
+    if !first.starts_with("--") && maybe_reexec_in_kitty() {
+        return Ok(());
+    }
+
     if first == "--ipc-test" {
         let proxy = proxy_up();
         let mut m = Mpv::new(proxy.as_deref());

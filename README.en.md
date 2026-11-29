@@ -38,7 +38,8 @@ zsh with autosuggestions, and a SoundCloud TUI player.
 - **dunst** — themed notifications.
 - **tmux** — themed status bar.
 - **MUSIC** — a terminal SoundCloud player written in Rust (ratatui + mpv):
-  Russian and English search, queue, playlists, likes, cava equalizer. Album art
+  Russian and English search, queue, playlists, likes, cava equalizer. When
+  launched from xterm or without a terminal it reopens itself in kitty. Album art
   is shown on the right: kitty graphics in kitty, truecolor half-blocks in other
   terminals and on Windows (cache in `~/.cache/ember/covers`).
 
