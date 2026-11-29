@@ -132,7 +132,9 @@ The player also builds for Windows — grab the `.exe` from
 - queue and playlists: `%APPDATA%\ember`
 - cache: `%LOCALAPPDATA%\ember`
 - album art is drawn with truecolor half-blocks (same as any non-kitty terminal);
-  everything works: search, queue, playlists, likes, seeking, progress-bar clicks.
+  everything works: search, queue, playlists, likes, seeking, progress-bar clicks;
+- the player switches the Windows console to UTF-8, so Cyrillic is not garbled
+  (in legacy conhost set the font to Consolas; Windows Terminal is best).
 
 ### Desktops and other resolutions
 

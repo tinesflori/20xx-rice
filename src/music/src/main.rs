@@ -1891,7 +1891,38 @@ fn ipc_connect_test(addr: &str) -> i32 {
     }
 }
 
+#[cfg(windows)]
+fn setup_console() {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(n: u32) -> *mut c_void;
+        fn SetConsoleOutputCP(cp: u32) -> i32;
+        fn SetConsoleCP(cp: u32) -> i32;
+        fn GetConsoleMode(h: *mut c_void, mode: *mut u32) -> i32;
+        fn SetConsoleMode(h: *mut c_void, mode: u32) -> i32;
+    }
+    const STD_OUTPUT_HANDLE: u32 = 0xFFFF_FFF5;
+    const ENABLE_PROCESSED_OUTPUT: u32 = 0x0001;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+    unsafe {
+        // без этого старый conhost показывает кириллицу как «кашу»
+        let _ = SetConsoleOutputCP(65001);
+        let _ = SetConsoleCP(65001);
+        let h = GetStdHandle(STD_OUTPUT_HANDLE);
+        let mut mode = 0u32;
+        if GetConsoleMode(h, &mut mode) != 0 {
+            let _ = SetConsoleMode(
+                h,
+                mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+            );
+        }
+    }
+}
+
 fn main() -> io::Result<()> {
+    #[cfg(windows)]
+    setup_console();
     let first = env::args().nth(1).unwrap_or_default();
     if first == "--version" {
         println!("ember-music {}", env!("CARGO_PKG_VERSION"));
